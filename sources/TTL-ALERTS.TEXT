@@ -1,0 +1,93 @@
+; ==========================================================================
+;  TTL-ALERTS.TEXT -- phrase-file source for Lisa TattleTale (419328).
+;  Compiled by the Workshop 'Alert' tool into T419328PHRASE.
+;  Comments on their OWN lines; blank lines are STRUCTURAL; alert numbers
+;  ascend and 1 and 2 are REQUIRED; each section ends with a lone 0.
+; ==========================================================================
+;
+; 1.0   -- 18-Nov-2026: About says 1.0; no "A test build."; the author line as LisaSolstice 1.0's.
+; REV G -- 18-Nov-2026: About says REV G (nothing else changed here).
+; REV F -- 18-Nov-2026: About says REV F (nothing else changed here).
+; REV E -- 18-Nov-2026: About says REV E, desktop names and page C (what is on
+;          each disk, read from its desktop catalog); Look item 9 Disk Contents/C.
+; REV D -- 18-Nov-2026: About says REV D, the plain and technical views (T);
+;          Look menu item 8 Plain or Technical/T.
+; REV C -- 17-Nov-2026: About says REV C.
+; REV B -- 17-Nov-2026: Look menu item 7 Network/N; About says REV B, page N
+;          and that N writes request pages into the ESPFuji mailbox file.
+; REV A -- 17-Nov-2026: first build (from EFD-ALERTS REV L).  Three alerts,
+;          four menus.
+; Cache bytes 4000 (the TwinClock lesson: below the tool's suggestion it
+; pauses for a keypress and eats the next line of the MAKE exec).
+; Menus are matched BY POSITION against the mi* constants in TTL-GLOBALS;
+; a '-' separator counts as a position.  Keep the two files in lockstep.
+;
+; ---- FILE HEADER ---------------------------------------------------------
+1
+4
+4000
+?
+Wait
+Stop
+Note
+Caution
+Cancel
+OK
+
+; ==== ALERTS ==============================================================
+;
+1 note alert
+Lisa TattleTale could not find the message that belongs here.
+If you cannot proceed, mention the number ^N.
+
+2 stop alert
+Lisa TattleTale is having trouble reaching the disk that holds the tool.^L^L
+Put your documents away one at a time, or press the on-off button to
+save them all.
+
+11 note alert
+Lisa TattleTale 1.0   (November 2026)^L^L
+Shows what the Office System tells a tool about this Lisa: the machine,
+memory, clock, each disk by where it is connected, what is on each
+disk, devices, slot cards and settings (T shows the OS call behind each
+value), and what the ESPFuji on its ESProFile reports.  It writes
+nothing, except that N writes request pages into the ESPFuji mailbox
+file beside it.  What a tool cannot read (the boot ROM's own test
+results, the names on the desktop) is listed, not guessed.^L^L
+Keys: S summary, V volumes, C what is on each disk, D devices, M memory,
+P settings, R boot ROM results, N network, T plain or technical view,
+? help, Q Save & Put Away.  A long page: its key again.^L
+Tool 419328.  T. O'Connor (bmwcyclist), 2026.
+
+0
+
+; ==== MENUS ===============================================================
+;
+1
+File/Print
+Set Aside Everything
+Set Aside Lisa TattleTale
+-
+Save & Put Away
+
+2
+Look
+Summary/S
+Volumes/V
+Devices/D
+Memory/M
+Settings/P
+Boot ROM/R
+Network/N
+Plain or Technical/T
+Disk Contents/C
+
+3
+Help
+How to Use/?
+
+4
+Version
+About Lisa TattleTale
+
+0

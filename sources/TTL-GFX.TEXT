@@ -1,0 +1,424 @@
+unit TtlGfx;
+
+{ TTL-GFX.TEXT -- Lisa TattleTale  ***  1.0  ***                         }
+{ 1.0   18-Nov-2026  Release 1.0 = REV G as tested on the 2/10, with the  }
+{                     version, the About text and free space never     }
+{                     below 0.                                         }
+{ REV G 18-Nov-2026  Every picture moves with x0 (a line in a box of a  }
+{                     plain page is 8 px further right).  x0 = 0: as    }
+{                     before.                                           }
+{ REV F 18-Nov-2026  The Wi-Fi fan and the heap bar can sit in a box   }
+{                     (page N plain): picture c (gxC) is then its x     }
+{                     from the box's left, and the label is the box's   }
+{                     short word ("Signal", "Memory") at the box's      }
+{                     label column.  c = 0: as before (x0 = 0).         }
+{ REV D 18-Nov-2026  Marks drawn with QuickDraw rectangles, not font     }
+{                     glyphs (GxMark): a check mark, a warning triangle }
+{                     with "!", a filled and an empty slot box.  Box    }
+{                     frames with a rule under the heading (GxFrame).   }
+{                     The memory bar can be moved right (GxDraw x0: in  }
+{                     a box of page S).                                  }
+{ REV B 17-Nov-2026  New: small pictures beside the text (Tim, 17 Nov:  }
+{                     "where possible please add some graphics or       }
+{                     icons").  A memory bar of 4 cells of 512 KB (S,   }
+{                     M), a used/free bar per volume (V), the three     }
+{                     slots as boxes (S), a Wi-Fi fan lit by the signal }
+{                     (N), ESPFuji's heap bar with a tick at its lowest }
+{                     (N), a small disk glyph beside disk devices (D).  }
+{                                                                        }
+{ HOW.  A page builder (TtlInfo, TtlNet) adds a picture to a report     }
+{ line with RpGfx: a kind, three numbers and the x where the line's     }
+{ text starts.  MAIN's DrawShow draws each pane line's text at that x   }
+{ and then calls GxDraw for the line, which draws inside the line's 16  }
+{ pixel band only (the slots picture uses the next line too: RpGfx2     }
+{ keeps both lines in one part).  Only calls proven in a tool are used: }
+{ PenNormal, PenPat with our own patterns, SetRect, FrameRect,          }
+{ PaintRect, MoveTo, DrawString (LOS pitfall 9).  The Wi-Fi arcs are    }
+{ painted a row at a time from small rectangles: a LineTo steeper than  }
+{ 45 degrees drew nothing in LisaEm (LOS note 77) and FrameArc is not   }
+{ proven in a tool.  Lisa pixels are about 1.5 times taller than wide,  }
+{ so the arcs are 1.5 times wider than tall to look round.              }
+{                                                                        }
+{ GxBars and GxCells are the two mappings the PC check tests by number. }
+
+INTERFACE
+
+uses (*$U UnitStd.obj *)   UnitStd,
+     (*$U UnitHz.obj *)    UnitHz,
+     (*$U Storage.obj *)   Storage,
+     (*$U QuickDraw.obj *) QuickDraw,
+     (*$U Fontmgr.obj *)   FontMgr,
+     (*$U SysCall.obj *)   SysCall,
+     (*$U wm.events.obj *) Events,
+     (*$U wm.folders.obj *) Folders,
+     (*$U wm.menus.obj *)  Menus,
+     (*$U AlertMgr.obj *)  AlertMgr,
+     (*$U WMLstd.obj *)    WMLstd,
+     (*$U WMlCrs.obj *)    WMLCrs,
+     (*$U FilerComm.obj *) FilerComm,
+     (*$U TTL/GLOBALS.OBJ *) TtlGlobals;
+
+const
+   gxCellW = 40;              { one 512 KB cell of the memory bar, pixels }
+   gxCellB = 524288;          { bytes in a cell }
+   gxHeapK = 320;             { the heap bar's full scale, KB (an ESP32 has about 300 K of heap) }
+
+var
+   gxBlk  : Pattern;          { our own patterns: QuickDraw's globals are not relied on }
+   gxGray : Pattern;
+
+procedure GxInit;
+function  GxBars  (rssi : longint) : integer;
+procedure GxCells (mem : longint; var full, partPx : integer);
+procedure GxDraw  (g, x0, top : integer);
+procedure GxMark  (k, x, top : integer);
+procedure GxFrame (l, t, r, b, rule : integer);
+
+
+IMPLEMENTATION
+
+{$S TTLGfx}
+
+procedure GxInit;
+var i : integer;
+begin
+   for i := 0 to 7 do begin
+      gxBlk[i] := 255;
+      if (i mod 2) = 0 then gxGray[i] := 170 else gxGray[i] := 85
+   end
+end;
+
+function GxBars {rssi : longint} : integer;
+{ Lit arcs of the Wi-Fi fan: 3 = -60 dBm or stronger, 2 = -61 to -70,  }
+{ 1 = -71 to -80, 0 = weaker.  (0 dBm means "not measured": the caller }
+{ shows the not-connected picture instead.)                              }
+begin
+   if rssi >= -60 then GxBars := 3
+   else if rssi >= -70 then GxBars := 2
+   else if rssi >= -80 then GxBars := 1
+   else GxBars := 0
+end;
+
+procedure GxCells {mem : longint; var full, partPx : integer};
+{ The memory bar: full = whole 512 KB cells (at most 4), partPx = the   }
+{ filled pixels of the next cell (0 when mem is a whole number of       }
+{ cells).  Over 2 MB: 4 full cells.                                      }
+var rest : longint;
+begin
+   full := 0;
+   partPx := 0;
+   if mem <= 0 then exit(GxCells);
+   if mem >= 4 * gxCellB then begin
+      full := 4;
+      exit(GxCells)
+   end;
+   full := mem div gxCellB;
+   rest := mem mod gxCellB;
+   rest := rest * gxCellW;
+   partPx := rest div gxCellB;
+   if (partPx = 0) and ((mem mod gxCellB) > 0) then partPx := 1
+end;
+
+{------------------------------------------------------------------------}
+{ Small drawing helpers.  A line's band is top .. top + 15.              }
+{------------------------------------------------------------------------}
+
+procedure GxBox (l, t, r, b : integer; how : integer);
+{ A rectangle: how 0 = frame only, 1 = black inside, 2 = gray inside. }
+var rr : Rect;
+begin
+   PenNormal;
+   SetRect(rr, l, t, r, b);
+   FrameRect(rr);
+   if how > 0 then
+      if (r - l > 2) and (b - t > 2) then begin
+         if how = 1 then PenPat(gxBlk) else PenPat(gxGray);
+         SetRect(rr, l + 1, t + 1, r - 1, b - 1);
+         PaintRect(rr);
+         PenNormal
+      end
+end;
+
+procedure GxFill (l, t, r, b : integer; dim : boolean);
+{ A solid (or gray) rectangle without a frame. }
+var rr : Rect;
+begin
+   if (r > l) and (b > t) then begin
+      if dim then PenPat(gxGray) else PenPat(gxBlk);
+      SetRect(rr, l, t, r, b);
+      PaintRect(rr);
+      PenNormal
+   end
+end;
+
+procedure GxText (h, top : integer; var s : Str255);
+{ Text in a line's band (the pane's baseline: top + ascent). }
+var fi : FontInfo;
+begin
+   GetFontInfo(fi);
+   MoveTo(h, top + fi.ascent);
+   DrawString(s)
+end;
+
+procedure GxHex (v : longint; var t : Str255);
+{ A card ID as $ and four hex digits. }
+var tmp : string[1];
+    d, i : integer;
+begin
+   if v < 0 then v := v + 65536;
+   t := '';
+   for i := 1 to 4 do begin
+      d := v mod 16;
+      tmp := '0';
+      if d < 10 then tmp[1] := chr(ord('0') + d) else tmp[1] := chr(ord('A') + d - 10);
+      t := concat(tmp, t);
+      v := v div 16
+   end;
+   t := concat('$', t)
+end;
+
+{------------------------------------------------------------------------}
+{ The pictures.                                                          }
+{------------------------------------------------------------------------}
+
+procedure GxMem (mem : longint; x0, top : integer);
+{ "Memory:" then 4 cells of 512 KB at x 75..235, filled up to mem.      }
+{ REV D: everything x0 further right (0 = as before).                   }
+var full, part, i, x : integer;
+    s : Str255;
+begin
+   s := 'Memory:';
+   GxText(10 + x0, top, s);
+   GxCells(mem, full, part);
+   for i := 0 to 3 do begin
+      x := 75 + x0 + i * gxCellW;
+      if i < full then
+         GxBox(x, top + 3, x + gxCellW + 1, top + 13, 1)
+      else begin
+         GxBox(x, top + 3, x + gxCellW + 1, top + 13, 0);
+         if (i = full) and (part > 0) then
+            GxFill(x + 1, top + 4, x + 1 + part, top + 12, false)
+      end;
+      GxFill(x, top + 13, x + 1, top + 15, false)      { a tick under each 512 KB }
+   end;
+   GxFill(75 + x0 + 4 * gxCellW, top + 13, 76 + x0 + 4 * gxCellW, top + 15, false)
+end;
+
+procedure GxVol (used, total : longint; x0, top : integer);
+{ A used/free bar at x 30..130: the used part black.  REV G: + x0. }
+var px : longint;
+begin
+   GxBox(30 + x0, top + 4, 131 + x0, top + 12, 0);
+   if total > 0 then begin
+      px := used;
+      if px > total then px := total;
+      if px < 0 then px := 0;
+      if total > 1000000 then
+         px := px div (total div 100)       { stays inside a longint }
+      else
+         px := (px * 100) div total;
+      if px > 99 then px := 99;
+      if px > 0 then GxFill(31 + x0, top + 5, 31 + x0 + px, top + 11, false)
+   end
+end;
+
+procedure GxSlots (a, b, c : longint; top : integer);
+{ Three boxes at x 215, 335, 455 with "slot n" beside each; the card ID }
+{ (or "empty") under each, on the next line.                            }
+var i, x : integer;
+    id : longint;
+    s, n : Str255;
+begin
+   for i := 1 to 3 do begin
+      if i = 1 then id := a else if i = 2 then id := b else id := c;
+      x := 215 + (i - 1) * 120;
+      if id <> 0 then GxBox(x, top + 3, x + 16, top + 13, 1)
+      else GxBox(x, top + 3, x + 16, top + 13, 0);
+      s := 'slot 1';
+      s[6] := chr(ord('0') + i);
+      GxText(x + 22, top, s);
+      if id <> 0 then GxHex(id, n) else n := 'empty';
+      GxText(x, top + lineHt, n)
+   end
+end;
+
+function GxRoot (v : longint) : longint;
+{ The whole square root of v (v >= 0, small). }
+var r : longint;
+begin
+   r := 0;
+   while (r + 1) * (r + 1) <= v do r := r + 1;
+   GxRoot := r
+end;
+
+procedure GxArc (cx, cy, r : integer; lit : boolean);
+{ The top third (about 30 to 150 degrees) of a ring of radius r rows,  }
+{ 1.5 times as wide, painted a row at a time; lit = black, else gray    }
+{ dots.  Row dy above the centre: half-width xo = 1.5 * sqrt(r*r-dy*dy) }
+{ = sqrt(9 * (r*r - dy*dy) / 4).                                        }
+var dy, xo, xi, top : integer;
+    v : longint;
+begin
+   for dy := 1 to r do begin
+      v := r * r - dy * dy;
+      xo := GxRoot((9 * v) div 4);
+      if dy < r then begin
+         v := r * r - (dy + 1) * (dy + 1);
+         xi := GxRoot((9 * v) div 4)
+      end
+      else
+         xi := 0;
+      if 2 * xo <= 5 * dy + 1 then begin      { inside about 30..150 degrees }
+         top := cy - dy;
+         if lit then begin
+            GxFill(cx - xo, top, cx - xi + 1, top + 1, false);
+            GxFill(cx + xi, top, cx + xo + 1, top + 1, false)
+         end
+         else begin
+            GxFill(cx - xo, top, cx - xo + 1, top + 1, false);
+            GxFill(cx + xo, top, cx + xo + 1, top + 1, false)
+         end
+      end
+   end
+end;
+
+procedure GxRing (cx, cy, r : integer; lit : boolean);
+{ A lit arc is two rows thick (r and r - 1), an unlit one a dotted line. }
+begin
+   GxArc(cx, cy, r, lit);
+   if lit then GxArc(cx, cy, r - 1, true)
+end;
+
+procedure GxWifi (rssi : longint; conn : boolean; x0, c, top : integer);
+{ "Signal:" then a dot and three arcs (radius 4, 8, 12 rows) at x       }
+{ 70..102 or so; arcs lit by GxBars.  Not connected: the dot and an X. }
+{ REV F: c > 0 = in a box at x0: "Signal" at x0 + 8, the dot at x0 + c. }
+var cx, cy, n, i : integer;
+    s : Str255;
+begin
+   if c > 0 then begin
+      s := 'Signal';
+      GxText(x0 + 8, top, s);
+      cx := x0 + c
+   end
+   else begin
+      s := 'Signal:';
+      GxText(10 + x0, top, s);          { REV G: + x0 }
+      cx := 86 + x0
+   end;
+   cy := top + 14;
+   GxFill(cx - 1, cy - 2, cx + 2, cy + 1, false);          { the dot }
+   if conn and (rssi < 0) then begin
+      n := GxBars(rssi);
+      GxRing(cx, cy, 4, n >= 1);
+      GxRing(cx, cy, 8, n >= 2);
+      GxRing(cx, cy, 12, n >= 3)
+   end
+   else
+      for i := 0 to 6 do begin                             { an X, pixel by pixel }
+         GxFill(cx + 4 + i, cy - 10 + i, cx + 6 + i, cy - 9 + i, false);
+         GxFill(cx + 10 - i, cy - 10 + i, cx + 12 - i, cy - 9 + i, false)
+      end
+end;
+
+procedure GxHeap (now, low : longint; x0, c, top : integer);
+{ "ESP32 memory:" then a bar at x 125..225 = 0..gxHeapK KB: free now in }
+{ gray, a black tick through it at the lowest free.                     }
+{ REV F: c > 0 = in a box at x0: "Memory" at x0 + 8, the bar at x0 + c. }
+var px : longint;
+    bl : integer;
+    s : Str255;
+begin
+   if c > 0 then begin
+      s := 'Memory';
+      GxText(x0 + 8, top, s);
+      bl := x0 + c
+   end
+   else begin
+      s := 'ESP32 memory:';
+      GxText(10 + x0, top, s);          { REV G: + x0 }
+      bl := 125 + x0
+   end;
+   GxBox(bl, top + 4, bl + 101, top + 12, 0);
+   px := (now * 100) div gxHeapK;
+   if px > 99 then px := 99;
+   if px > 0 then GxFill(bl + 1, top + 5, bl + 1 + px, top + 11, true);
+   if low > 0 then begin
+      px := (low * 100) div gxHeapK;
+      if px > 99 then px := 99;
+      GxFill(bl + px, top + 1, bl + 2 + px, top + 15, false)
+   end
+end;
+
+procedure GxDisk (remov : longint; x0, top : integer);
+{ A small glyph before a disk device's line: a hard disk (a flat box   }
+{ with a light) or a removable one (a square with a shutter).           }
+begin
+   if remov <> 0 then begin                { REV G: + x0 }
+      GxBox(10 + x0, top + 3, 22 + x0, top + 14, 0);
+      GxFill(13 + x0, top + 3, 19 + x0, top + 7, false)
+   end
+   else begin
+      GxBox(8 + x0, top + 5, 24 + x0, top + 13, 0);
+      GxFill(19 + x0, top + 8, 22 + x0, top + 10, false)
+   end
+end;
+
+{------------------------------------------------------------------------}
+{ REV D: marks and box frames.  Rectangles only (1 pixel rows), so they  }
+{ look the same whatever the font has.  A mark sits in x .. x + 15 of   }
+{ the line band top .. top + 15.                                         }
+{------------------------------------------------------------------------}
+
+procedure GxMark {k, x, top : integer};
+var i, hw : integer;
+begin
+   if k = mkOk then begin
+      for i := 0 to 3 do                           { the short stroke, down-right }
+         GxFill(x + 1 + i, top + 7 + i, x + 3 + i, top + 9 + i, false);
+      for i := 0 to 8 do                           { the long stroke, up-right }
+         GxFill(x + 5 + i, top + 10 - i, x + 7 + i, top + 12 - i, false)
+   end
+   else if k = mkWarn then begin
+      for i := 0 to 10 do begin                    { a triangle, a row at a time }
+         hw := (i * 7) div 10;
+         GxFill(x + 7 - hw, top + 3 + i, x + 8 - hw, top + 4 + i, false);
+         GxFill(x + 7 + hw, top + 3 + i, x + 8 + hw, top + 4 + i, false)
+      end;
+      GxFill(x, top + 14, x + 15, top + 15, false);    { its base }
+      GxFill(x + 7, top + 7, x + 8, top + 11, false);  { the "!" }
+      GxFill(x + 7, top + 12, x + 8, top + 13, false)
+   end
+   else if k = mkCard then
+      GxBox(x + 1, top + 4, x + 14, top + 12, 1)
+   else if k = mkEmpty then
+      GxBox(x + 1, top + 4, x + 14, top + 12, 0)
+end;
+
+procedure GxFrame {l, t, r, b, rule : integer};
+{ A box l,t - r,b; a one-pixel rule across it at y rule (0 = none). }
+begin
+   GxBox(l, t, r, b, 0);
+   if rule > 0 then
+      GxFill(l + 6, rule, r - 6, rule + 1, false);
+   PenNormal
+end;
+
+procedure GxDraw {g, x0, top : integer};
+{ Picture g of the table (TtlGlobals gxK/gxA/gxB/gxC) in the line band  }
+{ that starts at y top.  x0 moves the memory bar right (REV D).          }
+begin
+   if (g < 1) or (g > gxN) then exit(GxDraw);
+   case gxK[g] of
+      gkMem   : GxMem(gxA[g], x0, top);
+      gkVol   : GxVol(gxA[g], gxB[g], x0, top);
+      gkSlots : GxSlots(gxA[g], gxB[g], gxC[g], top);
+      gkWifi  : GxWifi(gxA[g], gxB[g] <> 0, x0, gxC[g], top);
+      gkHeap  : GxHeap(gxA[g], gxB[g], x0, gxC[g], top);
+      gkDisk  : GxDisk(gxA[g], x0, top);
+      otherwise
+   end;
+   PenNormal
+end;
+
+end.

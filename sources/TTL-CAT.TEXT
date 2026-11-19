@@ -1,0 +1,707 @@
+unit TtlCat;
+
+{ TTL-CAT.TEXT -- Lisa TattleTale  ***  1.0  ***                         }
+{ 1.0   18-Nov-2026  Release 1.0 = REV G as tested on the 2/10, with the  }
+{                     version, the About text and free space never     }
+{                     below 0.                                         }
+{ REV G 18-Nov-2026  Plain view in boxes: the disk (its head lines), the }
+{                     tools, the documents (RpFrame).                    }
+{ REV F 18-Nov-2026  Tim on the 2/10: "275 files: 24 tools, 0 documents, }
+{                     1 folder, 187 other" does not add up (tools and   }
+{                     documents are counted as such, but each has      }
+{                     several files), and the catalog sentence stopped  }
+{                     at "holds".  The head now counts FILES that add   }
+{                     up: of the tools, of the documents, folders, the  }
+{                     desktop's own, others (the system, programs,      }
+{                     data).  A slot disk names its card.               }
+{ REV E 18-Nov-2026  New: page C, what is on each disk (Tim, 18 Nov:    }
+{                     "use all the desktop features you think will be   }
+{                     helpful").  One disk a page; C again after its    }
+{                     last part = the next disk.                         }
+{                                                                        }
+{ WHERE IT COMES FROM.  The desktop catalog (the file !CATALOG in braces }
+{ on each volume) holds the names on the desktop, but the Desktop        }
+{ Manager keeps it open PRIVATELY (LIBDB fileopen: DRead, DWrite,        }
+{ Private, Global_RefNum) and the OS refuses any other open of it with  }
+{ 873, E_OPEN_PRIVATE (OS source-fsprim; proven in LisaEm on 18 Nov).   }
+{ So this page reads what a tool CAN read: the OS's own directory of    }
+{ the volume (RESET_CATALOG, GET_NEXT_ENTRY) and LOOKUP of each of the  }
+{ Desktop Manager's files, whose names Apple's source explains:          }
+{   (T n) obj ...    the files of tool n (APDM-DESK4, APDM-CAT)          }
+{   (D d T t) ...    document or stationery d, made by tool t: "the      }
+{                     number following 'T' is the id of the tool to use }
+{                     with this document" (APDM-CAT)                     }
+{   (F f)            a folder (APDM-CAT, APDM-DOC)                       }
+{   (! ...)          the desktop's own files (catalog, heap, buffer)     }
+{ (in braces on the disk, written here in parentheses: a brace would    }
+{ end this comment).  Sizes are physical sizes in blocks of 512 bytes (psize),   }
+{ dates the last change (DTM).  Tool names come from the tool's own     }
+{ list: Apple's numbers as Tim's desktop catalogs show them and Tim's   }
+{ 4193xx register.  Names of documents and folders, what is in which    }
+{ folder and what is in the Wastebasket are only in the catalog: the    }
+{ page says so.  Nothing here writes anything.                          }
+
+INTERFACE
+
+uses (*$U HwInt.obj *)     HwInt,
+     (*$U UnitStd.obj *)   UnitStd,
+     (*$U UnitHz.obj *)    UnitHz,
+     (*$U Storage.obj *)   Storage,
+     (*$U QuickDraw.obj *) QuickDraw,
+     (*$U Fontmgr.obj *)   FontMgr,
+     (*$U SysCall.obj *)   SysCall,
+     (*$U wm.events.obj *) Events,
+     (*$U wm.folders.obj *) Folders,
+     (*$U wm.menus.obj *)  Menus,
+     (*$U AlertMgr.obj *)  AlertMgr,
+     (*$U WMLstd.obj *)    WMLstd,
+     (*$U WMlCrs.obj *)    WMLCrs,
+     (*$U FilerComm.obj *) FilerComm,
+     (*$U TTL/GLOBALS.OBJ *) TtlGlobals,
+     (*$U TTL/INFO.OBJ *)    TtlInfo;
+
+const
+   tcMaxT = 40;               { tools kept a disk }
+   tcMaxD = 40;               { documents kept a disk }
+
+var
+   tcDisk  : integer;         { which mounted disk is on show (1 = the first) }
+   tcDsN   : integer;         { mounted disks }
+   tcIx    : integer;         { its index in tiDv }
+   tcEc    : integer;         { the ecode that ended the directory (848 = the end) }
+   tcTlN   : integer;
+   tcTlNum : array [1..tcMaxT] of longint;    { tool number }
+   tcTlBlk : array [1..tcMaxT] of longint;    { blocks of all its files }
+   tcTlDt  : array [1..tcMaxT] of longint;    { last change of its obj file }
+   tcTlFl  : array [1..tcMaxT] of integer;    { files }
+   tcTlObj : array [1..tcMaxT] of boolean;    { its program file is there }
+   tcDcN   : integer;
+   tcDcNum : array [1..tcMaxD] of longint;    { document number }
+   tcDcTl  : array [1..tcMaxD] of longint;    { the tool that made it }
+   tcDcBlk : array [1..tcMaxD] of longint;
+   tcDcDt  : array [1..tcMaxD] of longint;
+   tcDcFl  : array [1..tcMaxD] of integer;
+   tcNFold, tcNDesk, tcNOth, tcNAll : integer;
+   tcNTlF, tcNDcF : integer;    { REV F: files of tools, of documents (all, kept or not) }
+   tcMoreT, tcMoreD : integer;   { not kept: the table was full }
+   tcSkip  : integer;            { not shown: the page was full }
+
+procedure TcInit;
+procedure PgCat (how : integer);
+
+
+IMPLEMENTATION
+
+{$S TTLCont}
+
+{------------------------------------------------------------------------}
+{ Start-up: every global of this unit (LOS pitfall 28).                  }
+{------------------------------------------------------------------------}
+
+procedure TcClear;
+var i : integer;
+begin
+   tcTlN := 0;
+   tcDcN := 0;
+   for i := 1 to tcMaxT do begin
+      tcTlNum[i] := 0;
+      tcTlBlk[i] := 0;
+      tcTlDt[i] := 0;
+      tcTlFl[i] := 0;
+      tcTlObj[i] := false
+   end;
+   for i := 1 to tcMaxD do begin
+      tcDcNum[i] := 0;
+      tcDcTl[i] := 0;
+      tcDcBlk[i] := 0;
+      tcDcDt[i] := 0;
+      tcDcFl[i] := 0
+   end;
+   tcNFold := 0;
+   tcNDesk := 0;
+   tcNOth := 0;
+   tcNAll := 0;
+   tcNTlF := 0;
+   tcNDcF := 0;
+   tcMoreT := 0;
+   tcMoreD := 0;
+   tcSkip := 0;
+   tcEc := 0
+end;
+
+procedure TcInit;
+begin
+   tcDisk := 1;
+   tcDsN := 0;
+   tcIx := 0;
+   TcClear
+end;
+
+{------------------------------------------------------------------------}
+{ Names and numbers.                                                     }
+{------------------------------------------------------------------------}
+
+procedure TcNmApl (n : longint; var nm : Str255);
+{ Apple's tools, numbered as Tim's desktop catalogs record them (code    }
+{ \catalog-work samples, 18 Nov 2026).  '' = not in the list.           }
+begin
+   nm := '';
+   if n = 1 then nm := 'LisaWrite'
+   else if n = 2 then nm := 'LisaGraph'
+   else if n = 3 then nm := 'LisaCalc'
+   else if n = 4 then nm := 'LisaDraw'
+   else if n = 5 then nm := 'LisaList'
+   else if n = 8 then nm := 'LisaProject'
+   else if n = 10 then nm := 'LisaTerminal'
+   else if n = 11 then nm := 'Preferences'
+   else if n = 12 then nm := 'Calculator'
+   else if n = 13 then nm := 'Clock'
+end;
+
+procedure TcNmTi2 (k : integer; var nm : Str255);
+begin
+   case k of
+      18 : nm := 'LisaFlyers';
+      22 : nm := 'LisaSalvo';
+      23 : nm := 'Harbor Raid';
+      24 : nm := 'ESPFuji';
+      25 : nm := 'LisaFetch';
+      26 : nm := 'LisaSolstice';
+      27 : nm := 'ESPFuji Driver';
+      28 : nm := 'Lisa TattleTale';
+      otherwise
+         nm := ''
+   end
+end;
+
+procedure TcNmTim (n : longint; var nm : Str255);
+{ Tim's tools (lisatest\reference information\TOOL_NUMBERS.txt), by the  }
+{ names they were built with.  '' = not in the list.                    }
+var k : integer;
+begin
+   nm := '';
+   if (n < 419306) or (n > 419328) then exit(TcNmTim);
+   k := n - 419300;
+   case k of
+      6  : nm := 'LISACom';
+      7  : nm := 'LISA Slide Show';
+      8  : nm := 'Lisa Slide Puzzle';
+      9  : nm := 'Lisa Reversi';
+      11 : nm := 'LisaFileMover';
+      12 : nm := 'LisaFuji';
+      13 : nm := 'LisaTwinClock';
+      14 : nm := 'LisaFuji Browser';
+      17 : nm := 'LisaCheckers';
+      otherwise
+         TcNmTi2(k, nm)
+   end
+end;
+
+procedure TcToolNm (n : longint; var nm : Str255);
+begin
+   TcNmApl(n, nm);
+   if length(nm) = 0 then TcNmTim(n, nm)
+end;
+
+procedure TcDate (v : longint; var t : Str255);
+{ An OS date (seconds since 1 Jan 1901, unsigned in a longint) as      }
+{ "12 Nov 2026"; none (0 or $80000000): ''.  Worked in two halves so   }
+{ nothing overflows: the value div 128 first, then days (86400 = 128 x }
+{ 675).                                                                  }
+var hi, lo, w, days : longint;
+    y, m, n, yl : integer;
+    done : boolean;
+    s1, s2, s3 : Str255;
+begin
+   t := '';
+   if v = 0 then exit(TcDate);
+   if v > 0 then begin
+      hi := v div 65536;
+      lo := v mod 65536
+   end
+   else begin
+      w := v + 2147483647;
+      w := w + 1;                       { v + 2^31: 0 .. 2^31 - 1 }
+      hi := w div 65536 + 32768;
+      lo := w mod 65536
+   end;
+   if (hi = 32768) and (lo = 0) then exit(TcDate);
+   w := hi * 512 + lo div 128;
+   days := w div 675;
+   y := 1901;
+   done := false;
+   while not done do begin
+      yl := 365;
+      TiMonLen(y, 2, n);
+      if n = 29 then yl := 366;
+      if (days >= yl) and (y < 2200) then begin
+         days := days - yl;
+         y := y + 1
+      end
+      else
+         done := true
+   end;
+   m := 1;
+   done := false;
+   while not done do begin
+      TiMonLen(y, m, n);
+      if (days >= n) and (m < 12) then begin
+         days := days - n;
+         m := m + 1
+      end
+      else
+         done := true
+   end;
+   n := days + 1;
+   TiNum(n, s1);
+   TiMonNm(m, s2);
+   if length(s2) > 3 then s2 := copy(s2, 1, 3);
+   TiNum(y, s3);
+   t := concat(s1, ' ', s2, ' ', s3)
+end;
+
+{------------------------------------------------------------------------}
+{ Reading the directory.                                                 }
+{------------------------------------------------------------------------}
+
+function TcDig (var s : Str255; var at : integer; var v : longint) : boolean;
+{ The digits of s from position at; at moves past them; v = their value. }
+var got, more : boolean;
+begin
+   v := 0;
+   got := false;
+   more := true;
+   while more do begin
+      more := at <= length(s);
+      if more then more := (s[at] >= '0') and (s[at] <= '9') and (v < 10000000);
+      if more then begin
+         v := v * 10 + (ord(s[at]) - ord('0'));
+         at := at + 1;
+         got := true
+      end
+   end;
+   TcDig := got
+end;
+
+function TcIs (var s : Str255; at : integer; c : char) : boolean;
+{ Is character at of s the letter c (either case) or the sign c? }
+var ok : boolean;
+    d : char;
+begin
+   ok := at <= length(s);
+   if ok then begin
+      d := s[at];
+      if (d >= 'a') and (d <= 'z') then d := chr(ord(d) - 32);
+      ok := d = c
+   end;
+   TcIs := ok
+end;
+
+procedure TcLk (var e : Str255; var blk, dt : longint);
+{ LOOKUP of file e on the disk on show: blocks (psize) and last change  }
+{ (DTM; when the OS never set it, the date it was made, DTC).            }
+var path : pathname;
+    fi   : fs_info;
+    ec   : integer;
+begin
+   blk := 0;
+   dt := 0;
+   path := concat('-', tiDv[tcIx].dName, '-', e);
+   LOOKUP(ec, path, fi);
+   if ec <= 0 then begin
+      blk := fi.psize;
+      blk := (blk + 511) div 512;
+      if blk < 0 then blk := 0;
+      dt := fi.DTM;
+      if dt = 0 then dt := fi.DTC
+   end
+end;
+
+function TcTool (n : longint) : integer;
+{ The table entry of tool n, added in number order; 0 = the table is full. }
+var i, k : integer;
+begin
+   k := 0;
+   for i := 1 to tcTlN do
+      if tcTlNum[i] = n then k := i;
+   if (k = 0) and (tcTlN >= tcMaxT) then
+      tcMoreT := tcMoreT + 1
+   else if k = 0 then begin
+      k := tcTlN + 1;
+      while (k > 1) and (tcTlNum[k - 1] > n) do begin    { keep the order }
+         tcTlNum[k] := tcTlNum[k - 1];
+         tcTlBlk[k] := tcTlBlk[k - 1];
+         tcTlDt[k] := tcTlDt[k - 1];
+         tcTlFl[k] := tcTlFl[k - 1];
+         tcTlObj[k] := tcTlObj[k - 1];
+         k := k - 1
+      end;
+      tcTlN := tcTlN + 1;
+      tcTlNum[k] := n;
+      tcTlBlk[k] := 0;
+      tcTlDt[k] := 0;
+      tcTlFl[k] := 0;
+      tcTlObj[k] := false
+   end;
+   TcTool := k
+end;
+
+function TcDoc (d : longint) : integer;
+{ The table entry of document d, added in number order; 0 = full. }
+var i, k : integer;
+begin
+   k := 0;
+   for i := 1 to tcDcN do
+      if tcDcNum[i] = d then k := i;
+   if (k = 0) and (tcDcN >= tcMaxD) then
+      tcMoreD := tcMoreD + 1
+   else if k = 0 then begin
+      k := tcDcN + 1;
+      while (k > 1) and (tcDcNum[k - 1] > d) do begin
+         tcDcNum[k] := tcDcNum[k - 1];
+         tcDcTl[k] := tcDcTl[k - 1];
+         tcDcBlk[k] := tcDcBlk[k - 1];
+         tcDcDt[k] := tcDcDt[k - 1];
+         tcDcFl[k] := tcDcFl[k - 1];
+         k := k - 1
+      end;
+      tcDcN := tcDcN + 1;
+      tcDcNum[k] := d;
+      tcDcTl[k] := 0;
+      tcDcBlk[k] := 0;
+      tcDcDt[k] := 0;
+      tcDcFl[k] := 0
+   end;
+   TcDoc := k
+end;
+
+procedure TcFile (var e : Str255);
+{ One directory entry: a tool's file, a document's file, a folder, one }
+{ of the desktop's own files, or another file.                          }
+var at, k : integer;
+    n, d, blk, dt : longint;
+    ok, isObj : boolean;
+begin
+   tcNAll := tcNAll + 1;
+   ok := length(e) >= 3;
+   if ok then ok := e[1] = chr(123);
+   if not ok then begin
+      tcNOth := tcNOth + 1;
+      exit(TcFile)
+   end;
+   at := 3;
+   if TcIs(e, 2, '!') then
+      tcNDesk := tcNDesk + 1
+   else if TcIs(e, 2, 'F') then begin
+      ok := TcDig(e, at, n);
+      if ok then ok := (at = length(e)) and (e[length(e)] = chr(125));
+      if ok then tcNFold := tcNFold + 1 else tcNOth := tcNOth + 1
+   end
+   else if TcIs(e, 2, 'T') then begin
+      ok := TcDig(e, at, n);
+      if ok then ok := TcIs(e, at, chr(125));
+      if not ok then
+         tcNOth := tcNOth + 1
+      else begin
+         tcNTlF := tcNTlF + 1;           { REV F }
+         isObj := (length(e) = at + 3);
+         if isObj then isObj := TcIs(e, at + 1, 'O') and TcIs(e, at + 2, 'B') and TcIs(e, at + 3, 'J');
+         TcLk(e, blk, dt);
+         k := TcTool(n);
+         if k > 0 then begin
+            tcTlBlk[k] := tcTlBlk[k] + blk;
+            tcTlFl[k] := tcTlFl[k] + 1;
+            if isObj then begin
+               tcTlObj[k] := true;
+               tcTlDt[k] := dt
+            end
+         end
+      end
+   end
+   else if TcIs(e, 2, 'D') then begin
+      ok := TcDig(e, at, d);
+      if ok then ok := TcIs(e, at, 'T');
+      if ok then begin
+         at := at + 1;
+         ok := TcDig(e, at, n)
+      end;
+      if ok then ok := TcIs(e, at, chr(125));
+      if not ok then
+         tcNOth := tcNOth + 1
+      else begin
+         tcNDcF := tcNDcF + 1;           { REV F }
+         TcLk(e, blk, dt);
+         k := TcDoc(d);
+         if k > 0 then begin
+            tcDcTl[k] := n;
+            tcDcBlk[k] := tcDcBlk[k] + blk;
+            tcDcFl[k] := tcDcFl[k] + 1;
+            if at = length(e) then tcDcDt[k] := dt      { the document's main file }
+         end
+      end
+   end
+   else
+      tcNOth := tcNOth + 1
+end;
+
+procedure TcScan;
+{ Every entry of the disk's OS directory (RESET_CATALOG, GET_NEXT_ENTRY; }
+{ at most 2,000).                                                        }
+var path : pathname;
+    prefix, entry : e_name;
+    ec, schEc, guard : integer;
+    e : Str255;
+begin
+   TcClear;
+   path := concat('-', tiDv[tcIx].dName);
+   prefix := '';
+   entry := '';
+   Sched_Class(schEc, false);
+   RESET_CATALOG(ec, path);
+   Sched_Class(schEc, true);
+   if ec > 0 then begin
+      tcEc := ec;
+      exit(TcScan)
+   end;
+   guard := 0;
+   repeat
+      Sched_Class(schEc, false);
+      GET_NEXT_ENTRY(ec, prefix, entry);
+      Sched_Class(schEc, true);
+      if ec <= 0 then begin
+         e := entry;
+         TcFile(e)
+      end;
+      guard := guard + 1
+   until (ec > 0) or (guard >= 2000);
+   tcEc := ec
+end;
+
+{------------------------------------------------------------------------}
+{ C: what is on each disk.                                               }
+{------------------------------------------------------------------------}
+
+procedure TcPl (n : integer; wd : Str255; var t : Str255);
+{ "1 tool", "22 tools". }
+var s1 : Str255;
+begin
+   TiNum(n, s1);
+   if n = 1 then t := concat(s1, ' ', wd)
+   else t := concat(s1, ' ', wd, 's')
+end;
+
+procedure TcBlk (b : longint; var t : Str255);
+var s1 : Str255;
+begin
+   TiNumC(b, s1);
+   if b = 1 then t := '1 block' else t := concat(s1, ' blocks')
+end;
+
+function TcRoom (reserve : integer) : boolean;
+{ Is there room for one more line, keeping reserve lines for later?  }
+begin
+   TcRoom := rpCnt < maxRp - reserve
+end;
+
+procedure TcTools;
+{ Tools (n): one line each, by tool number. }
+var i : integer;
+    t, nm, v, s1, s2, s3 : Str255;
+begin
+   if tcTlN = 0 then exit(TcTools);
+   RpBlank;
+   RpFrame(1);                          { REV G: the tools box }
+   TiNum(tcTlN, s1);
+   t := concat('Tools (', s1, ')');
+   RpGroup;                             { the heading with its first line }
+   RpMark(mkHead, t);
+   for i := 1 to tcTlN do
+      if TcRoom(6) then begin
+         TcToolNm(tcTlNum[i], nm);
+         TiNum(tcTlNum[i], s1);
+         if length(nm) = 0 then begin
+            nm := concat('tool ', s1);
+            v := 'not in this tool''s list'
+         end
+         else
+            v := concat('tool ', s1);
+         if length(nm) > 20 then nm := concat(copy(nm, 1, 18), '..');
+         TcBlk(tcTlBlk[i], s2);
+         v := concat(v, ', ', s2);
+         if not tcTlObj[i] then
+            v := concat(v, ', NO PROGRAM FILE')
+         else begin
+            TcDate(tcTlDt[i], s3);
+            if length(s3) > 0 then v := concat(v, ', ', s3)
+         end;
+         TcPl(tcTlFl[i], 'file', s3);
+         t := concat('  ', nm, '|', v, '~  (', s3, ')~');
+         if (not tcTlObj[i]) then RpMark(mkWarn, t) else RpAdd(t);
+         RpEnd
+      end
+      else
+         tcSkip := tcSkip + 1;
+   RpEnd
+end;
+
+procedure TcDocs;
+{ Documents and stationery (n): one line each, by number, with the tool  }
+{ that made it.                                                          }
+var i : integer;
+    t, nm, v, s1, s2, s3 : Str255;
+begin
+   if tcDcN = 0 then exit(TcDocs);
+   RpBlank;
+   RpFrame(1);                          { REV G: the documents box }
+   TiNum(tcDcN, s1);
+   t := concat('Documents and stationery (', s1, ')');
+   RpGroup;
+   RpMark(mkHead, t);
+   for i := 1 to tcDcN do
+      if TcRoom(3) then begin
+         TiNum(tcDcNum[i], s1);
+         nm := concat('  document ', s1);
+         TcToolNm(tcDcTl[i], s2);
+         TiNum(tcDcTl[i], s3);
+         if length(s2) > 0 then
+            v := concat('of ', s2, '~ (tool ', s3, ')~')
+         else
+            v := concat('of tool ', s3);
+         TcBlk(tcDcBlk[i], s2);
+         v := concat(v, ', ', s2);
+         TcDate(tcDcDt[i], s3);
+         if length(s3) > 0 then v := concat(v, ', ', s3);
+         TcPl(tcDcFl[i], 'file', s3);
+         t := concat(nm, '|', v, '~  (', s3, ')~');
+         RpAdd(t);
+         RpEnd
+      end
+      else
+         tcSkip := tcSkip + 1;
+   RpEnd
+end;
+
+procedure PgCat {how : integer};
+{ how: 0 = the first disk, 1 = the next disk, 2 = the same disk again   }
+{ (key T).                                                                }
+var i, k, cEc, sl : integer;
+    slots : slot_array;
+    t, s1, s2, s3 : Str255;
+begin
+   RpClear;
+   rpTitle := 'Disk contents';
+   TiScan;
+   pgCol := 190;
+   tcDsN := 0;
+   for i := 1 to tiDvN do
+      if tiDv[i].dMount and (tiDv[i].dKind = 0) then tcDsN := tcDsN + 1;
+   if tcDsN = 0 then begin
+      t := 'No disk volume is mounted.';
+      RpAdd(t);
+      exit(PgCat)
+   end;
+   if how = 0 then tcDisk := 1
+   else if how = 1 then tcDisk := tcDisk + 1;
+   if (tcDisk < 1) or (tcDisk > tcDsN) then tcDisk := 1;
+   k := 0;
+   tcIx := 0;
+   for i := 1 to tiDvN do
+      if tiDv[i].dMount and (tiDv[i].dKind = 0) then begin
+         k := k + 1;
+         if k = tcDisk then tcIx := i
+      end;
+
+   TcScan;
+
+   { the disk: its names, where it is, what it holds in short }
+   RpFrame(1);                          { REV G: the disk box }
+   RpGroup;
+   TiWhere(tcIx, s2);
+   s1 := tiDv[tcIx].dVol;
+   if length(s1) > 18 then s1 := concat(copy(s1, 1, 16), '..');
+   t := concat(s2, '|"', s1, '"');     { REV E: the place first, #n technical }
+   sl := tiDv[tcIx].dSlot;
+   if (sl >= 1) and (sl <= 3) then begin       { REV F: a slot disk names its card }
+      CARDS_EQUIPPED(cEc, slots);
+      if cEc <= 0 then begin
+         TiCard(slots[sl], s3);
+         t := concat(t, ', ', s3)
+      end
+   end;
+   t := concat(t, '~, ', tiDv[tcIx].dName, '~');
+   RpMark(mkHead, t);
+   if tcDsN = 1 then
+      t := '|the only disk on the desktop'
+   else begin
+      TiNum(tcDisk, s2);
+      TiNum(tcDsN, s3);
+      t := concat('|disk ', s2, ' of ', s3, ': C after its last part shows the next disk')
+   end;
+   RpAdd(t);
+   if (tcEc > 0) and (tcEc <> 848) and (tcNAll = 0) then begin
+      TiNum(tcEc, s1);
+      t := concat('|its directory could not be read (RESET_CATALOG ', s1, ')');
+      RpMark(mkWarn, t);
+      RpEnd;
+      exit(PgCat)
+   end;
+   { REV F: FILES that add up: of tools + of documents + folders + the   }
+   { desktop's own + others = all (Tim: 24 + 0 + 1 + 187 is not 275).    }
+   TcPl(tcNAll, 'file', s1);
+   TcPl(tcTlN + tcMoreT, 'tool', s2);
+   TiNum(tcNTlF, s3);
+   t := concat('|', s1, ':  ', s3, ' for ', s2, ',  ');
+   TiNum(tcNDcF, s3);
+   if tcDcN + tcMoreD = 0 then
+      t := concat(t, s3, ' for documents,')
+   else begin
+      TcPl(tcDcN + tcMoreD, 'document', s2);
+      t := concat(t, s3, ' for ', s2, ',')
+   end;
+   RpAdd(t);
+   TcPl(tcNFold, 'folder', s1);
+   TiNum(tcNDesk, s2);
+   TiNum(tcNOth, s3);
+   t := concat('|', s1, ',  ', s2, ' the desktop''s own,  ', s3, ' others~  (directory)~');
+   RpAdd(t);
+   t := '|(the system, programs, text and data)';
+   RpAdd(t);
+   if length(tiDv[tcIx].dDesk) > 0 then begin
+      t := concat('|on the desktop: ', tiDv[tcIx].dDesk);
+      RpAdd(t)
+   end
+   else begin                           { two short lines: LisaEm wrapped the longer ones }
+      TiNum(tiDv[tcIx].dCatEc, s1);
+      t := '|Names on the desktop are in its desktop catalog,';
+      RpAdd(t);
+      t := concat('|which a tool cannot read~ (OPEN ', s1, ')~.');
+      RpAdd(t)
+   end;
+   RpEnd;
+
+   TcTools;
+   if tcMoreT > 0 then begin
+      TiNum(tcMoreT, s1);
+      t := concat('  and ', s1, ' more tools (the tool keeps 40 a disk)');
+      RpAdd(t)
+   end;
+   TcDocs;
+   if tcMoreD > 0 then begin
+      TiNum(tcMoreD, s1);
+      t := concat('  and ', s1, ' more documents (the tool keeps 40 a disk)');
+      RpAdd(t)
+   end;
+   if tcSkip > 0 then begin
+      TiNum(tcSkip, s1);
+      t := concat('  and ', s1, ' more lines: the page holds no more');
+      RpAdd(t)
+   end;
+   if (tcEc > 0) and (tcEc <> 848) then begin
+      TiNum(tcEc, s1);
+      t := concat('The directory ended with OS ', s1, ': the list may be short.');
+      RpMark(mkWarn, t)
+   end;
+
+end;
+
+end.

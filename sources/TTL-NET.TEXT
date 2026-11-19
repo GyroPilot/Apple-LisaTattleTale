@@ -1,0 +1,1343 @@
+unit TtlNet;
+
+{ TTL-NET.TEXT -- Lisa TattleTale  ***  1.0  ***                         }
+{ 1.0   18-Nov-2026  Release 1.0 = REV G as tested on the 2/10, with the  }
+{                     version, the About text and free space never     }
+{                     below 0.                                         }
+{ REV G 18-Nov-2026  Clocks box: the Lisa's date and time on one line   }
+{                     and "years 1980-1995 only" under it (LibHW-DOC:   }
+{                     the clock chip keeps the year in 4 bits).         }
+{ REV F 18-Nov-2026  Tim: the N screens "should also be made more       }
+{                     readable the same way you did the first screen".  }
+{                     PLAIN VIEW = four boxes like page S, one part:    }
+{                     ESPFuji (firmware, up time, memory bar, where it  }
+{                     is), Wi-Fi (network name with a check or warning, }
+{                     status, signal fan and word, IP address, which    }
+{                     saved network), Clocks (ESPFuji's with the UTC    }
+{                     note and a pointer to the time zone steps; the    }
+{                     Lisa's with a warning when not set), Activity     }
+{                     (requests taken and answered, pages served, the   }
+{                     last web page, what this N wrote).  The answers   }
+{                     word for word, the request names and the time    }
+{                     zone steps stay in the technical view (T).  The   }
+{                     tool's disk is named by where it is connected     }
+{                     (TnWhere), as on S, V, C and D.                   }
+{ REV E 18-Nov-2026  Parts 2 and 3 start by RpBreak (MAIN cuts parts by }
+{                     blocks).  Part 2 always fits one part: TRACE, the }
+{                     longest answer, is cut with ' ...' when the part  }
+{                     would overflow; the closing note is two short     }
+{                     lines kept together (on the 2/10 its wrapped tail }
+{                     "OPEN, READ." stood alone on a 4th part).         }
+{ REV D 18-Nov-2026  Plain view: the request names beside the values    }
+{                     are tags ('~', TtlInfo RpAdd) shown only with T;  }
+{                     labels in a column ('|'); a check or warning mark }
+{                     on the Wi-Fi line and on "No ESPFuji answered".   }
+{                     TnRedo builds the page again from the answers it  }
+{                     has (key T) without asking the drive again.       }
+{ REV C 17-Nov-2026  Tim: "Make it clear that it is UTC, then explain   }
+{                     how to set time zone."  The clock line says UTC*  }
+{                     with a note (espfuji.ini timezone= makes CLOCK    }
+{                     answer local time, and the answer does not say    }
+{                     which); part 3 tells how to set it on the SD card }
+{                     (TnLnZone).  Nothing here sets it: ESPFuji has no }
+{                     request for that, and the Lisa cannot reach the   }
+{                     card.                                             }
+{ REV B 17-Nov-2026  New: page N, what ESPFuji reports about itself and  }
+{                     its network (Tim, 17 Nov: "can it also give the   }
+{                     info that ESPFuji gives you with wifi, IP etc?").  }
+{                                                                        }
+{ HOW IT ASKS.  The ESPFuji mailbox, exactly as LisaFuji does it        }
+{ (LFJ-FNBUS REV V and later: FnMbUp, FnMbAsk, FnMbTxt): a request is a }
+{ signed 512-byte page written into the mailbox file on the tool's own  }
+{ volume; the drive answers on the pages read after it.  The file is    }
+{ NOT made here: the ESPFuji tool makes it on the ESProFile that runs   }
+{ ESPFuji ("ESPFuji Mailbox"; older disks have MAILBOX.DATA).  No file, }
+{ or no answer to HELLO in tnWait ms: page N says so and stops.         }
+{                                                                        }
+{ WHAT IT ASKS: HELLO, WIFI, CLOCK, STATUS, TRACE -- status questions   }
+{ only.  Never SCAN (it drops the Wi-Fi), never OPEN or READ.  The only }
+{ writes of the whole tool are these request pages, into that file.    }
+{ The file is opened when N is pressed and closed before the page is    }
+{ drawn, so the other pages stay as fast as REV A.                      }
+{                                                                        }
+{ Each reply is parsed loosely: a field that is not there (ESPFuji 1.1  }
+{ sends no "net" in WIFI) is reported as not given, and part 2 of the   }
+{ page shows every reply word for word.                                 }
+
+INTERFACE
+
+uses (*$U HwInt.obj *)     HwInt,
+     (*$U UnitStd.obj *)   UnitStd,
+     (*$U UnitHz.obj *)    UnitHz,
+     (*$U Storage.obj *)   Storage,
+     (*$U QuickDraw.obj *) QuickDraw,
+     (*$U Fontmgr.obj *)   FontMgr,
+     (*$U SysCall.obj *)   SysCall,
+     (*$U wm.events.obj *) Events,
+     (*$U wm.folders.obj *) Folders,
+     (*$U wm.menus.obj *)  Menus,
+     (*$U AlertMgr.obj *)  AlertMgr,
+     (*$U WMLstd.obj *)    WMLstd,
+     (*$U WMlCrs.obj *)    WMLCrs,
+     (*$U FilerComm.obj *) FilerComm,
+     (*$U TTL/GLOBALS.OBJ *) TtlGlobals,
+     (*$U TTL/INFO.OBJ *)    TtlInfo,
+     (*$U TTL/GFX.OBJ *)     TtlGfx;
+
+const
+   tnOK    = 0;               { an answer came }
+   tnErr   = 1;               { the drive answered ERROR ... (text kept) }
+   tnNoRep = 2;               { no answer in time }
+   tnOsEr  = 4;               { the OS refused a call (tnEc) }
+
+   tnPgs   = 256;             { pages in the mailbox file (LisaFuji's fnMbPgs) }
+   tnPayl  = 492;             { payload bytes in a page }
+   tnWait  = 6000;            { ms one answer may take (HELLO: about 10 ms on a 2/10) }
+   tnMbNew = 'ESPFuji Mailbox';   { the ESPFuji tool's name since 1 Nov 2026 }
+   tnMbOld = 'MAILBOX.DATA';      { the name before }
+
+type
+   TnByte = -128..127;
+
+var
+   tnPage  : array [0..511] of TnByte;   { the page going out and coming in }
+   tnUp    : boolean;         { the mailbox file is open }
+   tnRef   : integer;         { its refnum }
+   tnSeq   : integer;         { sequence number of the last request }
+   tnNext  : integer;         { the next page to touch (requests and reads both advance it) }
+   tnEc    : integer;         { OS ecode of the last failed call (OPEN: of the second name) }
+   tnEc1   : integer;         { OPEN's ecode for the first name }
+   tnRnd   : integer;         { pages read before the last answer came }
+   tnAsked : integer;         { request pages written by the last N }
+   tnOpd   : boolean;         { the last N found and opened the mailbox file }
+   tnVol   : E_Name;          { this tool's volume prefix, e.g. -#12- }
+   tnFile  : E_Name;          { the mailbox name that opened }
+
+   { the five answers of the last N, word for word, and how each went }
+   tnTxH, tnTxW, tnTxC, tnTxS, tnTxT : Str255;
+   tnRcH, tnRcW, tnRcC, tnRcS, tnRcT : integer;
+
+procedure TnInit;
+procedure PgNet;
+procedure TnRedo;
+
+
+IMPLEMENTATION
+
+{$S TTLNet}
+
+{------------------------------------------------------------------------}
+{ Start-up (MAIN's Initialize): every global of this unit is set here   }
+{ (LOS pitfall 28).  The first sequence number comes from the timer, so }
+{ a page the OS still holds from an earlier run cannot pass for an      }
+{ answer to this run's first request.                                    }
+{------------------------------------------------------------------------}
+
+procedure TnInit;
+var i : integer;
+    t : longint;
+begin
+   for i := 0 to 511 do
+      tnPage[i] := 0;
+   tnUp := false;
+   tnRef := 0;
+   t := Timer;
+   if t < 0 then t := -t;
+   tnSeq := t mod 20000;
+   tnNext := (t div 7) mod tnPgs;
+   tnEc := 0;
+   tnEc1 := 0;
+   tnRnd := 0;
+   tnAsked := 0;
+   tnOpd := false;
+   tnVol := '';
+   tnFile := '';
+   tnTxH := '';
+   tnTxW := '';
+   tnTxC := '';
+   tnTxS := '';
+   tnTxT := '';
+   tnRcH := tnNoRep;
+   tnRcW := tnNoRep;
+   tnRcC := tnNoRep;
+   tnRcS := tnNoRep;
+   tnRcT := tnNoRep
+end;
+
+{------------------------------------------------------------------------}
+{ The mailbox (port of LFJ-FNBUS REV V+ FnMbUp / FnMbAsk / FnMbTxt).     }
+{------------------------------------------------------------------------}
+
+procedure TnPut (i, v : integer);
+{ Byte i of the page from 0..255. }
+begin
+   if v > 127 then v := v - 256;
+   tnPage[i] := v
+end;
+
+function TnGet (i : integer) : integer;
+{ Byte i of the page as 0..255. }
+var b : integer;
+begin
+   b := tnPage[i];
+   if b < 0 then b := b + 256;
+   TnGet := b
+end;
+
+procedure TnNap (ms : integer);
+{ Sleep ms milliseconds (DELAY_TIME; FnBus's FnNap). }
+var iv : timestmp_interval;
+    ct : time_rec;
+    e  : integer;
+begin
+   iv.sec := ms div 1000;
+   iv.msec := ms mod 1000;
+   ct.year := 0;
+   ct.day := 1;
+   ct.hour := 0;
+   ct.minute := 0;
+   ct.second := 0;
+   ct.msec := 0;
+   DELAY_TIME(e, iv, ct)
+end;
+
+procedure TnFindVol;
+{ This tool's volume: everything before the open brace of its file name }
+{ (Info_Process; LisaFuji's myVol).  chr(123) is the open brace.        }
+var pcInf : procinfoRec;
+    ec, schEc, cut : integer;
+    brace : string[1];
+begin
+   tnVol := '';
+   Sched_Class(schEc, false);
+   Info_Process(ec, My_ID, pcInf);
+   Sched_Class(schEc, true);
+   if ec = 0 then begin
+      brace := ' ';
+      brace[1] := chr(123);
+      cut := pos(brace, pcInf.progpathname);
+      if (cut > 1) and (cut <= 33) then
+         tnVol := copy(pcInf.progpathname, 1, cut - 1)
+   end
+end;
+
+function TnMbOpen : boolean;
+{ Open the mailbox file on tnVol: the new name, then the old one.  It   }
+{ is never made here.                                                    }
+var path : pathname;
+    ec, schEc : integer;
+begin
+   TnMbOpen := false;
+   tnEc := 0;
+   tnEc1 := 0;
+   tnFile := '';
+   if length(tnVol) = 0 then begin
+      tnEc := -1;
+      exit(TnMbOpen)
+   end;
+   Sched_Class(schEc, false);
+   path := concat(tnVol, tnMbNew);
+   OPEN(ec, path, tnRef, [DRead, DWrite]);
+   tnEc1 := ec;
+   if ec <= 0 then
+      tnFile := tnMbNew
+   else begin
+      path := concat(tnVol, tnMbOld);
+      OPEN(ec, path, tnRef, [DRead, DWrite]);
+      if ec <= 0 then tnFile := tnMbOld
+   end;
+   Sched_Class(schEc, true);
+   if ec > 0 then begin
+      tnEc := ec;
+      exit(TnMbOpen)
+   end;
+   tnUp := true;
+   TnMbOpen := true
+end;
+
+procedure TnMbShut;
+var ec, schEc : integer;
+begin
+   if tnUp then begin
+      Sched_Class(schEc, false);
+      CLOSE_OBJECT(ec, tnRef);
+      Sched_Class(schEc, true);
+      tnUp := false
+   end
+end;
+
+function TnIsRep : boolean;
+{ Is the page in tnPage the answer to request tnSeq? }
+var sig : string[8];
+    i   : integer;
+    ok  : boolean;
+begin
+   sig := 'LISAFUJ?';
+   sig[8] := 'I';
+   ok := true;
+   for i := 1 to 8 do
+      if TnGet(i - 1) <> ord(sig[i]) then ok := false;
+   if ok then
+      if (TnGet(12) <> 0) or (TnGet(13) <> 2) then ok := false;
+   if ok then
+      if TnGet(10) * 256 + TnGet(11) <> tnSeq then ok := false;
+   TnIsRep := ok
+end;
+
+function TnAsk (var req : Str255; waitMs : longint; var txt : Str255) : integer;
+{ Write req on the next page, then read the pages after it until the    }
+{ answer with this sequence number comes back (waitMs at most, counted  }
+{ in naps of 250 ms as FnMbAsk does).  txt = the answer (at most 255    }
+{ characters, control bytes as spaces).  tnOK, tnErr (an ERROR answer:  }
+{ txt has it), tnNoRep, tnOsEr.                                          }
+var i, n, j, b : integer;
+    ec, schEc  : integer;
+    did, waited, where : longint;
+    found      : boolean;
+    one        : string[1];
+begin
+   TnAsk := tnOsEr;
+   txt := '';
+   if not tnUp then
+      exit(TnAsk);
+   tnSeq := tnSeq + 1;
+   if tnSeq > 30000 then tnSeq := 1;
+   n := length(req);
+   for i := 0 to 511 do
+      tnPage[i] := 0;
+   TnPut(0, ord('L'));
+   TnPut(1, ord('I'));
+   TnPut(2, ord('S'));
+   TnPut(3, ord('A'));
+   TnPut(4, ord('F'));
+   TnPut(5, ord('U'));
+   TnPut(6, ord('J'));
+   TnPut(7, ord('I'));
+   TnPut(9, 1);                         { version }
+   TnPut(10, tnSeq div 256);
+   TnPut(11, tnSeq mod 256);
+   TnPut(13, 1);                        { a request }
+   TnPut(14, n div 256);
+   TnPut(15, n mod 256);
+   for i := 1 to n do
+      TnPut(19 + i, ord(req[i]));
+   where := tnNext;
+   tnNext := (tnNext + 1) mod tnPgs;
+   where := where * 512;
+   Sched_Class(schEc, false);
+   WRITE_DATA(ec, tnRef, ord4(@tnPage), 512, did, absolute, where);
+   Sched_Class(schEc, true);
+   if (ec > 0) or (did <> 512) then begin
+      tnEc := ec;
+      exit(TnAsk)
+   end;
+   tnAsked := tnAsked + 1;
+   Sched_Class(schEc, false);
+   FLUSH(ec, tnRef);                    { push the page to the drive }
+   Sched_Class(schEc, true);
+   waited := 0;
+   tnRnd := 0;
+   found := false;
+   TnAsk := tnNoRep;
+   while (waited < waitMs) and (not found) do begin
+      j := 0;
+      while (j < 3) and (not found) do begin
+         j := j + 1;
+         tnRnd := tnRnd + 1;
+         where := tnNext;               { a page the OS has not cached (LOS note 54) }
+         tnNext := (tnNext + 1) mod tnPgs;
+         where := where * 512;
+         Sched_Class(schEc, false);
+         READ_DATA(ec, tnRef, ord4(@tnPage), 512, did, absolute, where);
+         Sched_Class(schEc, true);
+         if (ec > 0) or (did <> 512) then begin
+            tnEc := ec;
+            TnAsk := tnOsEr;
+            exit(TnAsk)
+         end;
+         found := TnIsRep
+      end;
+      if not found then begin
+         TnNap(250);
+         waited := waited + 250
+      end
+   end;
+   if found then begin
+      n := TnGet(14) * 256 + TnGet(15);
+      if n > tnPayl then n := tnPayl;
+      if n > 255 then n := 255;
+      one := ' ';
+      for i := 0 to n - 1 do begin
+         b := TnGet(20 + i);
+         if (b < 32) or (b > 126) then b := 32;
+         if b = 124 then b := 47;       { REV D: a bar would start a column: slash }
+         if b = 126 then b := 45;       { REV D: a tilde would start a tag: minus }
+         one[1] := chr(b);
+         txt := concat(txt, one)
+      end;
+      TnAsk := tnOK;
+      if length(txt) >= 5 then
+         if copy(txt, 1, 5) = 'ERROR' then TnAsk := tnErr
+   end
+end;
+
+{------------------------------------------------------------------------}
+{ Reading the answers.  Loose on purpose: every field may be missing.    }
+{------------------------------------------------------------------------}
+
+function TnCut (var rest : Str255; key : Str255; var head : Str255) : boolean;
+{ key in rest: head := the text before it, rest := the text after it,   }
+{ TRUE.  Not there: head := rest, rest := '', FALSE.                     }
+var p, k, n : integer;
+begin
+   p := pos(key, rest);
+   if p = 0 then begin
+      head := rest;
+      rest := '';
+      TnCut := false
+   end
+   else begin
+      k := length(key);
+      n := length(rest);
+      if p > 1 then head := copy(rest, 1, p - 1) else head := '';
+      if p + k <= n then
+         rest := copy(rest, p + k, n - p - k + 1)
+      else
+         rest := '';
+      TnCut := true
+   end
+end;
+
+procedure TnWord (var s : Str255; var w : Str255);
+{ The first word of s (up to a space or a semicolon). }
+var i, n : integer;
+    go   : boolean;
+begin
+   n := length(s);
+   i := 0;
+   go := true;
+   while go and (i < n) do
+      if (s[i + 1] = ' ') or (s[i + 1] = ';') then
+         go := false
+      else
+         i := i + 1;
+   if i = 0 then w := '' else w := copy(s, 1, i)
+end;
+
+function TnVal (var s : Str255; var at : integer; var got : boolean) : longint;
+{ The number at s[at] (blanks skipped, a minus sign allowed); at is     }
+{ left after it; got = there were digits.                                }
+var v   : longint;
+    c   : integer;
+    neg, go : boolean;
+begin
+   v := 0;
+   got := false;
+   neg := false;
+   go := true;
+   while go and (at <= length(s)) do
+      if s[at] = ' ' then at := at + 1 else go := false;
+   if at <= length(s) then
+      if s[at] = '-' then begin
+         neg := true;
+         at := at + 1
+      end;
+   go := true;
+   while go and (at <= length(s)) do begin
+      c := ord(s[at]);
+      if (c < 48) or (c > 57) or (v > 99999999) then
+         go := false
+      else begin
+         v := v * 10 + (c - 48);
+         got := true;
+         at := at + 1
+      end
+   end;
+   if neg then v := -v;
+   TnVal := v
+end;
+
+function TnKeyV (var s : Str255; key : Str255; var v : longint) : boolean;
+{ The number after key in s; FALSE when key or the number is missing. }
+var p, at : integer;
+    got   : boolean;
+begin
+   v := 0;
+   TnKeyV := false;
+   p := pos(key, s);
+   if p > 0 then begin
+      at := p + length(key);
+      v := TnVal(s, at, got);
+      TnKeyV := got
+   end
+end;
+
+procedure TnUpTm (secs : longint; var t : Str255);
+{ Seconds as "3 d 4 h", "2 h 5 min", "13 min 52 s" or "40 s". }
+var d, h, m, s : longint;
+    s1, s2 : Str255;
+begin
+   d := secs div 86400;
+   h := (secs div 3600) mod 24;
+   m := (secs div 60) mod 60;
+   s := secs mod 60;
+   if d > 0 then begin
+      TiNum(d, s1);
+      TiNum(h, s2);
+      t := concat(s1, ' d ', s2, ' h')
+   end
+   else if h > 0 then begin
+      TiNum(h, s1);
+      TiNum(m, s2);
+      t := concat(s1, ' h ', s2, ' min')
+   end
+   else if m > 0 then begin
+      TiNum(m, s1);
+      TiNum(s, s2);
+      t := concat(s1, ' min ', s2, ' s')
+   end
+   else begin
+      TiNum(s, s1);
+      t := concat(s1, ' s')
+   end
+end;
+
+procedure TnRcTx (rc : integer; var name : Str255; var t : Str255);
+{ What became of a request that gave no usable answer. }
+var s1 : Str255;
+begin
+   if rc = tnNoRep then begin
+      TiNum(tnWait div 1000, s1);
+      t := concat(name, ':  no answer in ', s1, ' seconds')
+   end
+   else if rc = tnOsEr then begin
+      TiNum(tnEc, s1);
+      t := concat(name, ':  the OS refused the mailbox page (ecode ', s1, ')')
+   end
+   else
+      t := concat(name, ':  no answer')
+end;
+
+{------------------------------------------------------------------------}
+{ The lines of page N.  Several routines, so that no one of them holds   }
+{ too many literals (LOS note 79).                                       }
+{------------------------------------------------------------------------}
+
+procedure TnWhere (var t : Str255);
+{ REV F: the tool's disk by where it is connected ("Built-in hard disk", }
+{ "Slot 2, port 1"); the OS's name (-#12-) in the technical view or when }
+{ the device list does not have it.                                      }
+var i : integer;
+    s1 : Str255;
+begin
+   t := tnVol;
+   if ttTech then exit(TnWhere);
+   for i := 1 to tiDvN do begin
+      s1 := concat('-', tiDv[i].dName, '-');
+      if s1 = tnVol then TiWhere(i, t)
+   end
+end;
+
+procedure TnLnNone;
+{ No ESPFuji answered HELLO: say so plainly, and why we think so. }
+var t, s1, wh : Str255;
+begin
+   TnWhere(wh);                         { REV F }
+   t := 'No ESPFuji answered.  The tool must be on the ESProFile that runs';
+   RpMark(mkWarn, t);
+   t := 'ESPFuji (it needs MAILBOX.DATA there, "ESPFuji Mailbox" on newer disks).';
+   RpAdd(t);
+   RpBlank;
+   if length(tnVol) = 0 then
+      t := 'Info_Process gave no volume for this tool, so no mailbox was looked for.'
+   else if not tnOpd then begin
+      TiNum(tnEc, s1);
+      t := concat('This tool is on ', wh, ': neither "', tnMbNew, '" nor ', tnMbOld,
+                  ' is there  (OPEN ', s1, ').')
+   end
+   else if tnRcH = tnOsEr then begin
+      TiNum(tnEc, s1);
+      t := concat(tnFile, ' is on ', wh, ', but the OS refused its page  (ecode ',
+                  s1, ').')
+   end
+   else begin
+      TiNum(tnWait div 1000, s1);
+      t := concat(tnFile, ' is on ', wh, ', but nothing answered HELLO in ', s1,
+                  ' seconds.')
+   end;
+   RpAdd(t);
+   if tnOpd and (tnRcH = tnNoRep) then begin
+      t := 'A plain disk, or an ESProFile without ESPFuji firmware, never answers.';
+      RpAdd(t)
+   end;
+   t := 'On a 2/10 with two ESProFiles, copy the tool into the window of the';
+   RpAdd(t);
+   t := 'one that runs ESPFuji (the external one) and press N there.';
+   RpAdd(t);
+   RpBlank;
+   TiNum(tnAsked, s1);
+   t := concat('Written by this page:  ', s1, ' request page(s), into the mailbox file only.');
+   RpAdd(t)
+end;
+
+procedure TnLnHelo;
+{ Firmware, up time, ESP32 memory: from HELLO. }
+{ "ESPFuji 1.1.1 up 832s connected 192.168.1.25 req 193 heap 144k/92k" }
+var rest, ver, w, t, s1, s2 : Str255;
+    up, hNow, hLow : longint;
+    at : integer;
+    got, gotUp : boolean;
+begin
+   rest := tnTxH;
+   gotUp := false;
+   up := 0;
+   if TnCut(rest, ' up ', ver) then begin
+      at := 1;
+      up := TnVal(rest, at, gotUp)
+   end
+   else
+      ver := '';
+   if length(ver) = 0 then
+      t := 'Firmware:|not in the answer~  (HELLO; see part 2)'
+   else if gotUp then begin
+      TnUpTm(up, s1);
+      t := concat('Firmware:|', ver, ', up ', s1, '~  (HELLO)')
+   end
+   else
+      t := concat('Firmware:|', ver, '~  (HELLO)');
+   RpAdd(t);
+
+   rest := tnTxH;
+   if TnCut(rest, ' heap ', w) then begin
+      at := 1;
+      hNow := TnVal(rest, at, got);
+      if got then begin
+         hLow := 0;
+         TiNum(hNow, s1);
+         t := concat(s1, ' KB free');
+         if at < length(rest) then
+            if rest[at] = 'k' then at := at + 1;
+         if at < length(rest) then
+            if rest[at] = '/' then begin
+               at := at + 1;
+               hLow := TnVal(rest, at, got);
+               if got then begin
+                  TiNum(hLow, s2);
+                  t := concat(t, ', lowest ', s2, ' KB')
+               end
+               else
+                  hLow := 0
+            end;
+         t := concat(t, '~  (HELLO heap)');
+         RpGfx(gkHeap, hNow, hLow, 0, 236, t);     { the bar, a tick at the lowest }
+         exit(TnLnHelo)
+      end
+      else
+         t := 'ESP32 memory:|not in the answer~  (HELLO heap)'
+   end
+   else
+      t := 'ESP32 memory:|not given by this firmware~  (HELLO)';
+   RpAdd(t)
+end;
+
+procedure TnSigWd (rssi : longint; var w : Str255);
+{ The word for the arcs GxBars lights: 3 strong (-60 or better), 2 fair }
+{ (-61 to -70), 1 weak (-71 to -80), 0 very weak.                        }
+var n : integer;
+begin
+   n := GxBars(rssi);
+   if n = 3 then w := 'strong'
+   else if n = 2 then w := 'fair'
+   else if n = 1 then w := 'weak'
+   else w := 'very weak'
+end;
+
+procedure TnWhy (r : longint; var w : Str255);
+{ The ESP32's Wi-Fi disconnect reasons ESPFuji users meet (esp_wifi). }
+begin
+   if r = 201 then w := 'no network of that name in reach'
+   else if r = 202 then w := 'the network refused the login'
+   else if (r = 15) or (r = 204) then w := 'login timed out, often a wrong password'
+   else if r = 200 then w := 'signal lost'
+   else if r = 2 then w := 'login expired'
+   else if r = 8 then w := 'it left the network'
+   else w := ''
+end;
+
+procedure TnLnWifi;
+{ From WIFI: "ssid <name> status <word(s)> ip <a.b.c.d> rssi <dBm>      }
+{ reason <n> net <i>/<n>" (net only from 1.1.1 on).                      }
+var rest, ssid, stw, ip, t, s1, s2, s3 : Str255;
+    rssi, reason, ni, nn : longint;
+    at : integer;
+    got, conn, okRs, okRe : boolean;
+begin
+   if tnRcW <> tnOK then begin
+      s1 := 'WIFI';
+      TnRcTx(tnRcW, s1, t);
+      RpAdd(t);
+      exit(TnLnWifi)
+   end;
+   rest := tnTxW;
+   if TnCut(rest, 'ssid ', s1) then begin
+      if not TnCut(rest, ' status ', ssid) then ssid := '';
+      if not TnCut(rest, ' ip ', stw) then begin
+         stw := '';
+         rest := tnTxW
+      end
+   end
+   else begin
+      ssid := '';
+      stw := ''
+   end;
+   conn := stw = 'connected';
+   if length(stw) = 0 then
+      t := 'Wi-Fi:|status not in the answer~  (WIFI; see part 2)'
+   else if ssid = '(none)' then
+      t := concat('Wi-Fi:|', stw, '; no network is set up on its SD card~  (WIFI)')
+   else if conn then
+      t := concat('Wi-Fi:|connected to "', ssid, '"~  (WIFI)')
+   else
+      t := concat('Wi-Fi:|NOT connected: ', stw, ', trying "', ssid, '"~  (WIFI)');
+   if conn then RpMark(mkOk, t) else RpMark(mkWarn, t);
+
+   TnWord(rest, ip);
+   if length(ip) = 0 then
+      t := 'IP address:|not in the answer~  (WIFI)'
+   else if ip = '0.0.0.0' then
+      t := 'IP address:|none yet (0.0.0.0)~  (WIFI ip)'
+   else
+      t := concat('IP address:|', ip, '~  (WIFI ip)');
+   RpAdd(t);
+
+   okRs := TnKeyV(tnTxW, ' rssi ', rssi);
+   if not okRs then begin
+      t := 'Signal:|not in the answer~  (WIFI)';
+      RpAdd(t)
+   end
+   else if (rssi = 0) or (not conn) then begin
+      if rssi = 0 then
+         t := 'none measured (0 dBm)~  (WIFI rssi)'
+      else begin
+         TiNum(rssi, s1);
+         t := concat(s1, ' dBm, but not connected~  (WIFI rssi)')
+      end;
+      RpGfx(gkWifi, rssi, 0, 0, 150, t)            { the dot and an X }
+   end
+   else begin
+      TiNum(rssi, s1);
+      TnSigWd(rssi, s2);
+      t := concat(s1, ' dBm, ', s2, '~  (WIFI rssi)');
+      RpGfx(gkWifi, rssi, 1, 0, 150, t)            { the fan, lit by GxBars }
+   end;
+
+   rest := tnTxW;
+   if TnCut(rest, ' net ', s1) then begin
+      at := 1;
+      ni := TnVal(rest, at, got);
+      nn := 0;
+      if got and (at < length(rest)) then
+         if rest[at] = '/' then begin
+            at := at + 1;
+            nn := TnVal(rest, at, got)
+         end;
+      TiNum(ni, s1);
+      TiNum(nn, s2);
+      if nn = 0 then
+         t := 'Network list:|no networks in its settings~  (WIFI net)'
+      else
+         t := concat('Network list:|using number ', s1, ' of the ', s2,
+                     ' in its settings~  (WIFI net)')
+   end
+   else
+      t := 'Network list:|not given (ESPFuji 1.1 and older do not send it)';
+   RpAdd(t);
+
+   okRe := TnKeyV(tnTxW, ' reason ', reason);
+   if not conn then begin
+      if okRe and (reason = 0) then
+         t := 'Why not:|no disconnect reason recorded (code 0)~  (WIFI reason)'
+      else if okRe then begin
+         TiNum(reason, s1);
+         TnWhy(reason, s3);
+         if length(s3) > 0 then
+            t := concat('Why not:|reason code ', s1, ', ', s3, '~  (WIFI reason)')
+         else
+            t := concat('Why not:|reason code ', s1, '~  (WIFI reason; ESP32 numbering)')
+      end
+      else
+         t := 'Why not:|no reason code in the answer~  (WIFI)';
+      RpAdd(t)
+   end
+end;
+
+procedure TnLnClk;
+{ From CLOCK: "OK yyyy mm dd hh mi ss" or "ERROR no time yet (...)";   }
+{ the Lisa's own clock beside it.                                        }
+var t, s1, s2, s3, s4 : Str255;
+    y, mo, d, h, mi, se : longint;
+    at : integer;
+    g1, g2, g3, g4, g5, g6 : boolean;
+begin
+   if tnRcC = tnErr then begin
+      if length(tnTxC) > 6 then
+         s1 := copy(tnTxC, 7, length(tnTxC) - 6)
+      else
+         s1 := 'an error';
+      t := concat('ESPFuji''s clock:|', s1, '~  (CLOCK)')
+   end
+   else if tnRcC <> tnOK then begin
+      s1 := 'CLOCK';
+      TnRcTx(tnRcC, s1, t)
+   end
+   else begin
+      at := 1;
+      if length(tnTxC) >= 3 then
+         if copy(tnTxC, 1, 3) = 'OK ' then at := 4;
+      y := TnVal(tnTxC, at, g1);
+      mo := TnVal(tnTxC, at, g2);
+      d := TnVal(tnTxC, at, g3);
+      h := TnVal(tnTxC, at, g4);
+      mi := TnVal(tnTxC, at, g5);
+      se := TnVal(tnTxC, at, g6);
+      if g1 and g2 and g3 and g4 and g5 and g6 and (mo >= 1) and (mo <= 12) then begin
+         TiNum(d, s1);
+         TiMonNm(mo, s2);
+         TiNum(y, s3);
+         TiNum(h, s4);
+         t := concat('ESPFuji''s clock:|', s1, ' ', s2, ' ', s3, ', ', s4, ':');
+         Ti2Dig(mi, s1);
+         Ti2Dig(se, s2);
+         t := concat(t, s1, ':', s2, ' UTC*~  (CLOCK)')
+      end
+      else
+         t := 'ESPFuji''s clock:|the answer is not a date~  (CLOCK; see part 2)'
+   end;
+   RpAdd(t);
+   if tnRcC = tnOK then begin
+      t := '|* UTC unless its espfuji.ini sets timezone= (then local): part 3.';
+      RpAdd(t)
+   end;
+   TiClock(s1);
+   t := concat('The Lisa''s clock:|', s1, '~  (HwInt DateTime)');
+   RpAdd(t)
+end;
+
+procedure TnLnStat;
+{ From STATUS: "requests N replies N served N body N open 0/1". }
+var t, s1, s2, s3, s4 : Str255;
+    vq, vr, vs, vb, vo : longint;
+    ok1, ok2, ok3, ok4, ok5 : boolean;
+begin
+   if tnRcS <> tnOK then begin
+      s1 := 'STATUS';
+      TnRcTx(tnRcS, s1, t);
+      RpAdd(t);
+      exit(TnLnStat)
+   end;
+   ok1 := TnKeyV(tnTxS, 'requests ', vq);
+   ok2 := TnKeyV(tnTxS, 'replies ', vr);
+   ok3 := TnKeyV(tnTxS, 'served ', vs);
+   ok4 := TnKeyV(tnTxS, 'body ', vb);
+   ok5 := TnKeyV(tnTxS, 'open ', vo);
+   if ok1 and ok2 then begin
+      TiNumC(vq, s1);
+      TiNumC(vr, s2);
+      t := concat('Requests:|', s1, ' taken, ', s2, ' answered');
+      if ok3 then begin
+         TiNumC(vs, s3);
+         t := concat(t, ', ', s3, ' pages served')
+      end;
+      t := concat(t, '~  (STATUS)')
+   end
+   else
+      t := 'Requests:|not in the answer~  (STATUS; see part 2)';
+   RpAdd(t);
+   if ok4 and ok5 then begin
+      TiNumC(vb, s1);
+      TiYesNo(vo <> 0, s2);
+      t := concat('Last web page:|', s1, ' bytes, still open: ', s2, '~  (STATUS)');
+      RpAdd(t)
+   end
+end;
+
+procedure TnRawOne (var name : Str255; rc : integer; var txt : Str255);
+var t : Str255;
+begin
+   if (rc = tnOK) or (rc = tnErr) then begin
+      if length(txt) > 236 then         { REV E: name + ' -> ' + 255 overflowed a Str255 }
+         t := concat(name, ' -> ', copy(txt, 1, 236), ' ...')    { (LisaEm: "TRACE" alone) }
+      else
+         t := concat(name, ' -> ', txt)
+   end
+   else
+      TnRcTx(rc, name, t);
+   RpAdd(t)
+end;
+
+procedure TnLnRaw;
+{ Part 2: every answer word for word (a field the parser missed is here). }
+{ REV E: the part fits the window: TRACE is cut when it would not.        }
+var t, s1 : Str255;
+    first, room : integer;
+begin
+   first := rpCnt + 1;
+   t := 'Each answer word for word (requests in capitals):';
+   RpAdd(t);
+   rpWrap := 62;                        { capitals and digits: shorter lines }
+   s1 := 'HELLO';
+   TnRawOne(s1, tnRcH, tnTxH);
+   s1 := 'WIFI';
+   TnRawOne(s1, tnRcW, tnTxW);
+   s1 := 'CLOCK';
+   TnRawOne(s1, tnRcC, tnTxC);
+   s1 := 'STATUS';
+   TnRawOne(s1, tnRcS, tnTxS);
+   room := first + bodyMax - 4;         { the last line TRACE may use: 3 lines follow }
+   s1 := 'TRACE';
+   TnRawOne(s1, tnRcT, tnTxT);
+   if rpCnt > room then begin           { REV E: cut it, mark the cut }
+      if room < first then room := first;
+      rpCnt := room;
+      t := rpLine[rpCnt];
+      if length(t) > 74 then t := copy(t, 1, 74);
+      rpLine[rpCnt] := concat(t, ' ...')
+   end;
+   rpWrap := 74;
+   RpBlank;
+   RpGroup;
+   TiNum(tnAsked, s1);
+   t := concat('This page wrote ', s1, ' request pages, into ', tnFile, ' on ', tnVol, ' only.');
+   RpAdd(t);
+   t := 'Never asked: SCAN (it drops the Wi-Fi), OPEN, READ.';
+   RpAdd(t);
+   RpEnd
+end;
+
+procedure TnLnZone;
+{ REV C, part 3: how to set ESPFuji's time zone (by hand, on its SD card). }
+var t : Str255;
+begin
+   t := 'Setting ESPFuji''s time zone.  The Lisa cannot do it: ESPFuji has no';
+   RpAdd(t);
+   t := 'request for it, and the setting lives on the ESProFile''s SD card.';
+   RpAdd(t);
+   t := '  1. Shut down the Lisa, power off the ESProFile, take its SD card out.';
+   RpAdd(t);
+   t := '  2. Open espfuji.ini on a PC and add one line.  US Eastern (Cincinnati):';
+   RpAdd(t);
+   t := '          timezone=EST5EDT,M3.2.0,M11.1.0';
+   RpAdd(t);
+   t := '      Central:   timezone=CST6CDT,M3.2.0,M11.1.0';
+   RpAdd(t);
+   t := '      Mountain:  timezone=MST7MDT,M3.2.0,M11.1.0';
+   RpAdd(t);
+   t := '      Pacific:   timezone=PST8PDT,M3.2.0,M11.1.0';
+   RpAdd(t);
+   t := '  3. Save, put the card back, power the ESProFile on, then start the';
+   RpAdd(t);
+   t := '      Lisa.  CLOCK then answers local time.  Its answer does not say';
+   RpAdd(t);
+   t := '      which, so the clock line keeps its * note: compare the hour.';
+   RpAdd(t)
+end;
+
+{------------------------------------------------------------------------}
+{ REV F: page N plain, four boxes (MAIN: BxL, BxR, BxRw, BxCol for N).   }
+{ 1 ESPFuji and 2 Wi-Fi on rows 3-8, 3 Clocks and 4 Activity on rows    }
+{ 10-15; a box is its heading and at most 5 lines (MAIN drops more).    }
+{ pgCol per box = the room a value has (RpAdd wraps by it).             }
+{------------------------------------------------------------------------}
+
+procedure TnBxGfx (b, kind : integer; a, bb, c : longint; tx : integer; var s : Str255);
+{ A picture line in box b: the picture at c from the box's left (TtlGfx }
+{ draws the box's label), the text at tx from the box's left.           }
+var first, i : integer;
+begin
+   first := rpCnt + 1;
+   RpGfx(kind, a, bb, c, tx, s);
+   for i := first to rpCnt do
+      rpBx[i] := b
+end;
+
+procedure TnBx1;
+{ Box 1, ESPFuji: firmware, how long it has been up, its memory, where. }
+var rest, ver, w, t, s1 : Str255;
+    up, hNow, hLow : longint;
+    at : integer;
+    got, gotUp : boolean;
+begin
+   pgCol := 470;                        { values from x 95: 27 characters }
+   t := 'ESPFuji';
+   RpBox(1, mkHead, t);
+   rest := tnTxH;
+   gotUp := false;
+   up := 0;
+   if TnCut(rest, ' up ', ver) then begin
+      at := 1;
+      up := TnVal(rest, at, gotUp)
+   end
+   else
+      ver := '';
+   if length(ver) > 24 then ver := concat(copy(ver, 1, 22), '..');
+   if length(ver) = 0 then ver := 'not in the answer';
+   t := concat('Firmware|', ver);
+   RpBox(1, mkNone, t);
+   if gotUp then begin
+      TnUpTm(up, s1);
+      t := concat('Up for|', s1)
+   end
+   else
+      t := 'Up for|not in the answer';
+   RpBox(1, mkNone, t);
+   rest := tnTxH;
+   got := false;
+   hNow := 0;
+   hLow := 0;
+   if TnCut(rest, ' heap ', w) then begin
+      at := 1;
+      hNow := TnVal(rest, at, got);
+      if got then begin
+         if at < length(rest) then
+            if rest[at] = 'k' then at := at + 1;
+         if at < length(rest) then
+            if rest[at] = '/' then begin
+               at := at + 1;
+               hLow := TnVal(rest, at, gotUp);
+               if not gotUp then hLow := 0
+            end
+      end
+   end;
+   if got then begin
+      TiNum(hNow, s1);
+      t := concat(s1, ' KB free');
+      TnBxGfx(1, gkHeap, hNow, hLow, 85, 192, t);       { the bar at x 95, text at 202 }
+      if hLow > 0 then begin
+         TiNum(hLow, s1);
+         t := concat('|lowest ', s1, ' KB free');
+         RpBox(1, mkNone, t)
+      end
+   end
+   else begin
+      t := 'Memory|not given';
+      RpBox(1, mkNone, t)
+   end;
+   TnWhere(s1);
+   t := concat('Where|', s1);
+   RpBox(1, mkNone, t)
+end;
+
+procedure TnBx2;
+{ Box 2, Wi-Fi: the network with a check or a warning, its status, the  }
+{ signal (the fan and a word) and IP address when connected, why not    }
+{ when not, and which of the saved networks it uses.                     }
+var rest, ssid, stw, ip, t, s1, s2 : Str255;
+    rssi, reason, ni, nn : longint;
+    at : integer;
+    got, conn, okRs, okRe : boolean;
+begin
+   pgCol := 414;                        { values from x 410: 34 characters (a 32-character name in quotes; LisaEm: 266 px) }
+   t := 'Wi-Fi';
+   RpBox(2, mkHead, t);
+   if tnRcW <> tnOK then begin
+      t := 'Network|no answer (T shows more)';
+      RpBox(2, mkWarn, t);
+      exit(TnBx2)
+   end;
+   rest := tnTxW;
+   if TnCut(rest, 'ssid ', s1) then begin
+      if not TnCut(rest, ' status ', ssid) then ssid := '';
+      if not TnCut(rest, ' ip ', stw) then begin
+         stw := '';
+         rest := tnTxW
+      end
+   end
+   else begin
+      ssid := '';
+      stw := ''
+   end;
+   conn := stw = 'connected';
+   if (length(ssid) = 0) or (ssid = '(none)') then
+      t := 'Network|none set up on its SD card'
+   else begin
+      if length(ssid) > 32 then ssid := concat(copy(ssid, 1, 30), '..');
+      t := concat('Network|"', ssid, '"')
+   end;
+   if conn then RpBox(2, mkOk, t) else RpBox(2, mkWarn, t);
+   if length(stw) = 0 then
+      t := 'Status|not in the answer'
+   else if conn then
+      t := 'Status|connected'
+   else
+      t := concat('Status|', stw);    { the warning mark says the rest }
+   RpBox(2, mkNone, t);
+   if conn then begin
+      okRs := TnKeyV(tnTxW, ' rssi ', rssi);
+      if okRs and (rssi < 0) then begin
+         TiNum(rssi, s1);
+         TnSigWd(rssi, s2);
+         t := concat(s1, ' dBm, ', s2);
+         TnBxGfx(2, gkWifi, rssi, 1, 116, 150, t)      { the fan at x 426 (410-442), text at 460 }
+      end
+      else begin
+         t := 'Signal|not measured';
+         RpBox(2, mkNone, t)
+      end;
+      TnWord(rest, ip);
+      if length(ip) = 0 then ip := 'not in the answer';
+      t := concat('IP address|', ip);
+      RpBox(2, mkNone, t)
+   end
+   else begin
+      okRe := TnKeyV(tnTxW, ' reason ', reason);
+      s2 := '';
+      if okRe then TnWhy(reason, s2);
+      if length(s2) = 0 then
+         if okRe and (reason <> 0) then begin
+            TiNum(reason, s1);
+            s2 := concat('reason code ', s1)
+         end
+         else
+            s2 := 'no reason given';
+      t := concat('Why|', s2);
+      RpBox(2, mkNone, t)
+   end;
+   rest := tnTxW;
+   if TnCut(rest, ' net ', s1) then begin
+      at := 1;
+      ni := TnVal(rest, at, got);
+      nn := 0;
+      if got and (at < length(rest)) then
+         if rest[at] = '/' then begin
+            at := at + 1;
+            nn := TnVal(rest, at, got)
+         end;
+      TiNum(ni, s1);
+      TiNum(nn, s2);
+      if nn = 0 then
+         t := 'Saved|no networks'
+      else
+         t := concat('Saved|using network ', s1, ' of ', s2)
+   end
+   else
+      t := 'Saved|not sent by ESPFuji 1.1';
+   RpBox(2, mkNone, t)
+end;
+
+function TnJan1 (y : longint) : longint;
+{ REV G: the weekday of 1 January of year y, 0..6 (only compared). }
+begin
+   TnJan1 := (y + (y - 1) div 4 - (y - 1) div 100 + (y - 1) div 400) mod 7
+end;
+
+function TnLeap (y : longint) : boolean;
+begin
+   TnLeap := ((y mod 4) = 0) and (((y mod 100) <> 0) or ((y mod 400) = 0))
+end;
+
+procedure TnBx3;
+{ Box 3, Clocks: ESPFuji's (UTC unless its espfuji.ini sets a time      }
+{ zone; the steps are in the technical view, part 3: T, N, N) and the   }
+{ Lisa's, with a warning when it is not set.                             }
+var t, s1, s2, s3, s4 : Str255;
+    y, mo, d, h, mi, se : longint;
+    at : integer;
+    g1, g2, g3, g4, g5, g6, ok, eOk : boolean;
+    da : DateArray;
+begin
+   pgCol := 398;                        { values from x 125: 36 characters }
+   t := 'Clocks';
+   RpBox(3, mkHead, t);
+   ok := false;
+   if tnRcC = tnErr then begin
+      if length(tnTxC) > 6 then
+         s1 := copy(tnTxC, 7, length(tnTxC) - 6)
+      else
+         s1 := 'an error';
+      t := concat('ESPFuji''s|', s1)
+   end
+   else if tnRcC <> tnOK then
+      t := 'ESPFuji''s|no answer'
+   else begin
+      at := 1;
+      if length(tnTxC) >= 3 then
+         if copy(tnTxC, 1, 3) = 'OK ' then at := 4;
+      y := TnVal(tnTxC, at, g1);
+      mo := TnVal(tnTxC, at, g2);
+      d := TnVal(tnTxC, at, g3);
+      h := TnVal(tnTxC, at, g4);
+      mi := TnVal(tnTxC, at, g5);
+      se := TnVal(tnTxC, at, g6);
+      ok := g1 and g2 and g3 and g4 and g5 and g6 and (mo >= 1) and (mo <= 12);
+      if ok then begin
+         TiNum(d, s1);
+         TiMonNm(mo, s2);
+         TiNum(y, s3);
+         TiNum(h, s4);
+         t := concat('ESPFuji''s|', s1, ' ', s2, ' ', s3, ', ', s4, ':');
+         Ti2Dig(mi, s1);
+         Ti2Dig(se, s2);
+         t := concat(t, s1, ':', s2, ' UTC*')
+      end
+      else
+         t := 'ESPFuji''s|not a date (T shows it)'
+   end;
+   RpBox(3, mkNone, t);
+   if ok then begin
+      t := '|* UTC unless espfuji.ini has a time';
+      RpBox(3, mkNone, t);
+      t := '|zone.  How to set one: T, N, N';
+      RpBox(3, mkNone, t)
+   end;
+   eOk := ok;                           { REV G: ESPFuji's date was read }
+   TiClkSh(ok, s1, s2);
+   if ok then begin
+      t := concat('The Lisa''s|', s1, ', ', s2);    { REV G: one line }
+      RpBox(3, mkOk, t)
+   end
+   else begin
+      t := concat('The Lisa''s|not set (it reads ', s2, ')');
+      RpBox(3, mkWarn, t)
+   end;
+   t := '|a Lisa clock: years 1980-1995 only';   { REV G: LibHW-DOC }
+   if ok and eOk and (y >= 1996) then begin      { REV G: the twin year, when it is one }
+      DateTime(da);
+      if (da.year >= 1981) and (da.year <= 1995) then
+         if (TnJan1(y) = TnJan1(da.year)) and (TnLeap(y) = TnLeap(da.year)) then begin
+            TiNum(da.year, s3);
+            TiNum(y, s4);
+            t := concat('|', s3, ' = ', s4, '''s twin (same calendar)')
+         end
+   end;
+   RpBox(3, mkNone, t)
+end;
+
+procedure TnBx4;
+{ Box 4, Activity: from STATUS, and what this N wrote. }
+var t, s1 : Str255;
+    vq, vr, vs, vb, vo : longint;
+    ok1, ok2, ok3, ok4, ok5 : boolean;
+begin
+   pgCol := 526;                        { values from x 520: 20 characters }
+   t := 'Activity';
+   RpBox(4, mkHead, t);
+   if tnRcS <> tnOK then begin
+      t := 'Requests|no answer';
+      RpBox(4, mkNone, t)
+   end
+   else begin
+      ok1 := TnKeyV(tnTxS, 'requests ', vq);
+      ok2 := TnKeyV(tnTxS, 'replies ', vr);
+      ok3 := TnKeyV(tnTxS, 'served ', vs);
+      ok4 := TnKeyV(tnTxS, 'body ', vb);
+      ok5 := TnKeyV(tnTxS, 'open ', vo);
+      if ok1 then begin
+         TiNumC(vq, s1);
+         t := concat('Requests|', s1, ' taken')
+      end
+      else
+         t := 'Requests|not in the answer';
+      RpBox(4, mkNone, t);
+      if ok2 then begin
+         TiNumC(vr, s1);
+         t := concat('Answered|', s1);
+         RpBox(4, mkNone, t)
+      end;
+      if ok3 then begin
+         TiNumC(vs, s1);
+         t := concat('Served|', s1, ' pages');
+         RpBox(4, mkNone, t)
+      end;
+      if ok4 and ok5 then begin
+         TiNumC(vb, s1);
+         if vo <> 0 then
+            t := concat('Web page|', s1, ' bytes, open')
+         else
+            t := concat('Web page|', s1, ' bytes, closed');
+         RpBox(4, mkNone, t)
+      end
+   end;
+   TiNum(tnAsked, s1);
+   t := concat('N wrote|', s1, ' requests');
+   RpBox(4, mkNone, t)
+end;
+
+{------------------------------------------------------------------------}
+{ N: the network page.                                                   }
+{------------------------------------------------------------------------}
+
+procedure TnBuild;
+{ REV D: the lines of page N from the answers in tnTx* / tnRc*. }
+var t : Str255;
+begin
+   if tnRcH <> tnOK then begin
+      TnLnNone;
+      exit(TnBuild)
+   end;
+   if not ttTech then begin             { REV F: plain = four boxes, one part }
+      pgBoxed := true;
+      TnBx1;
+      TnBx2;
+      TnBx3;
+      TnBx4;
+      exit(TnBuild)
+   end;
+   t := concat('Asked the ESPFuji through ', tnFile, ' on ', tnVol, ' (this tool''s disk):');
+   RpAdd(t);
+   TnLnHelo;
+   TnLnWifi;
+   TnLnClk;
+   TnLnStat;
+   RpBreak;                                 { REV E: part 2 }
+   TnLnRaw;
+   RpBreak;                                 { REV C: the time zone is part 3 }
+   TnLnZone
+end;
+
+procedure PgNet;
+var req : Str255;
+begin
+   RpClear;
+   rpTitle := 'Network (ESPFuji)';
+   tnAsked := 0;
+   tnTxH := '';
+   tnTxW := '';
+   tnTxC := '';
+   tnTxS := '';
+   tnTxT := '';
+   tnRcH := tnNoRep;
+   tnRcW := tnNoRep;
+   tnRcC := tnNoRep;
+   tnRcS := tnNoRep;
+   tnRcT := tnNoRep;
+   TiScan;                              { REV F: where the tool's disk is (TnWhere) }
+   TnFindVol;
+   tnOpd := TnMbOpen;
+   if tnOpd then begin
+      req := 'HELLO';
+      tnRcH := TnAsk(req, tnWait, tnTxH);
+      if tnRcH = tnOK then begin
+         req := 'WIFI';
+         tnRcW := TnAsk(req, tnWait, tnTxW);
+         req := 'CLOCK';
+         tnRcC := TnAsk(req, tnWait, tnTxC);
+         req := 'STATUS';
+         tnRcS := TnAsk(req, tnWait, tnTxS);
+         req := 'TRACE';
+         tnRcT := TnAsk(req, tnWait, tnTxT)
+      end
+   end;
+   TnMbShut;
+   TnBuild
+end;
+
+procedure TnRedo;
+{ REV D: page N again from the answers of the last N (key T: the other  }
+{ view).  Nothing is asked or written.                                   }
+begin
+   RpClear;
+   rpTitle := 'Network (ESPFuji)';
+   TnBuild
+end;
+
+end.

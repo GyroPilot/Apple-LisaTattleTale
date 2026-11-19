@@ -1,0 +1,19 @@
+$EXEC
+${ REV B 17-Nov-2026  Build helper, not for Tim: the second half of TTL/MAKE  }
+${ (put the Obj and ICON in place, compile the phrase file) so that a     }
+${ build can run COMP and LINK as their own steps and catch the Common   }
+${ data figure of the linker on the screen.  Same lines as TTL-MAKE.        }
+${                                                                          }
+F{ilemgr}D{elete}~{T419328~}Obj
+Y{es}D{elete}~{T419328~}PHRASE
+Y{es}D{elete}~{T419328~}ICON
+Y{es}C{opy}TTL/TTL.OBJ
+~{T419328~}Obj
+C{opy}TTL/ICON.BIN
+~{T419328~}ICON
+Q{uit}
+${                                                                          }
+R{un}Alert
+TTL/ALERTS.TEXT
+~{T419328~}
+$ENDEXEC

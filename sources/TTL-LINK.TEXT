@@ -1,0 +1,25 @@
+$EXEC
+${ REV E 18-Nov-2026  CAT added.                                          }
+${ REV B 17-Nov-2026  GFX and NET added.                                   }
+${ REV A 17-Nov-2026  First build (from EFD-LINK REV A).                    }
+${==========================================================================}
+${ TTL-LINK.TEXT -- link Lisa TattleTale.  Intrinsic units (HwInt, the WM }
+${ units, QuickDraw, AlertMgr, SysCall ...) are NOT named: the linker finds}
+${ them through INTRINSIC.LIB.  Same recipe as EFD-LINK / TWC-LINK.         }
+${==========================================================================}
+F{ilemgr}D{elete}TTL/TTL.OBJ  Y{es}
+        Q{uit}
+${                                                                          }
+L{inker}TTL/MAIN.OBJ
+TTL/GLOBALS.OBJ
+TTL/INFO.OBJ
+TTL/GFX.OBJ
+TTL/NET.OBJ
+TTL/CAT.OBJ
+IOSPASLIB.OBJ
+SYS1LIB.OBJ
+SYS2LIB.OBJ
+{end of the input list - this comment-only line is the blank answer}
+{no listing file - second blank answer}
+TTL/TTL.OBJ
+$ENDEXEC

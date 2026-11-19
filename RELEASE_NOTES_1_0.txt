@@ -1,0 +1,22 @@
+Lisa TattleTale 1.0 -- November 2026 -- tool 419328 -- Tim O'Connor (bmwcyclist)
+
+A system information tool for the Apple Lisa Office System, in the spirit of TattleTech. Page by page it shows what
+the Office System tells a tool about your Lisa: the machine and its memory, each disk by where it is connected,
+what is on each disk (tools with their numbers, documents and the tool that made them), the devices and slot cards
+by name, parameter memory and the hardware settings, what the boot ROM tests, and what an ESPFuji ESProFile reports
+about itself and its Wi-Fi.
+
+- Plain view in framed boxes; T for the technical view (the OS call behind every value).
+- Keys S V C D M P R N T ? Q, also in the Look menu; long pages come in parts, and the "next part" line blinks.
+- Slot cards named from Apple's own "I/O slot cards" sheet of July 1984, plus the Sun Remarketing SCSI card.
+- Explains what a tool cannot read (the names on the desktop, the boot ROM's own results) instead of guessing, and
+  why a 2026 Lisa shows 1987 (its clock keeps 1980-1995; 1987 is 2026's twin year).
+- Writes nothing except status requests into the ESPFuji mailbox file beside it.
+
+Files: LISATATTLETALE_1_0.dc42 (a 400K Lisa floppy image), LISATATTLETALE_1_0_README.txt,
+LisaTattleTale_1.0_source.zip (Lisa Pascal sources, Workshop exec files, icon), SHA256SUMS.txt.
+Install: copy Lisa TattleTale from the floppy to your hard disk (Duplicate, then drag the copy); for the network
+page put it on the ESProFile that runs ESPFuji.
+
+Tested on a Lisa 2/10 with two ESProFiles (ESPFuji 1.1.1) and an Apple Parallel 2-Port card, and in LisaEm.
+Source: github.com/GyroPilot/Apple-LisaTattleTale (MIT).

@@ -1,0 +1,849 @@
+program TattleTale;
+
+{ TTL-MAIN.TEXT -- Lisa TattleTale  ***  1.0  ***                        }
+{ 1.0   18-Nov-2026  Release 1.0 = REV G as tested on the 2/10, with the  }
+{                     version, the About text and free space never     }
+{                     below 0.                                         }
+{ REV G 18-Nov-2026  Boxes on the plain pages: ShowPart gives each pane  }
+{                     line its box (lnFr) and moves it 8 px in; DrawShow }
+{                     frames the rows of each box on the part on show   }
+{                     (x 10-690), a rule under its title line where the  }
+{                     box starts.  The foot line of the last part says   }
+{                     what the key does (back to part 1, next disk, asks }
+{                     again).                                            }
+{ REV F 18-Nov-2026  Tim: "when there is a second page of information   }
+{                     can you have the 'next page' text flash inverse?" }
+{                     On a part that is not the last, "Its key again:  }
+{                     next part." blinks, inverse every other 500 ms,  }
+{                     from the idle loop only (FootTick): never while a }
+{                     menu is down, an alert is up or the window is    }
+{                     inactive (those wait in the Window Manager, and   }
+{                     every event first puts it back to normal video:  }
+{                     FootOff).  Harbor Raid's proven way: a black bar  }
+{                     and TextMode(srcXor) text.                        }
+{                     Page N plain is four boxes too (TtlNet): BxL, BxR, }
+{                     BxCol give N its own sizes (ESPFuji 10-300, Wi-Fi }
+{                     310-690 for a 32-character network name, Clocks   }
+{                     10-420, Activity 430-690).                        }
+{ REV E 18-Nov-2026  Parts by BLOCKS (RpParts): the lines of one RpAdd  }
+{                     or one RpGroup stay on one part (REV D cut every  }
+{                     14 lines: page D's slot line and N's last line    }
+{                     landed alone on the next part on the 2/10);       }
+{                     RpBreak starts a part; a blank line at the top of }
+{                     a part is dropped.  Page C (key C, Look item 9):  }
+{                     what is on each disk, from its desktop catalog    }
+{                     (TtlCat); C again after the last part = the next  }
+{                     disk.                                              }
+{ REV D 18-Nov-2026  Tim: "a little crowded and busy".  Plain view by    }
+{                     default, T = technical view (the OS call beside   }
+{                     each value).  Each pane line has a row, an x, a   }
+{                     value column ('|' in the text) and a mark (check, }
+{                     warning, bold heading, slot boxes: TtlGfx         }
+{                     GxMark).  Page S plain is four boxes (BxL, BxR,   }
+{                     BxRw, BxCol).  The window is 700 wide (was 600).  }
+{ REV C 17-Nov-2026  Title only (TtlNet: UTC note and time zone part).   }
+{ REV B 17-Nov-2026  Page N (key N, Look menu "Network"): what ESPFuji  }
+{                     reports, asked through its mailbox file (TtlNet). }
+{                     Pictures beside the text (TtlGfx): DrawShow draws }
+{                     a pane line's text at its picture's x, then the   }
+{                     picture.  After the last part of page N, N asks   }
+{                     again.                                             }
+{ REV A 17-Nov-2026  First build (tool 419328).  A TattleTech-style      }
+{                     system information tool: it shows what the Office }
+{                     System tells a tool in user mode about the Lisa   }
+{                     it runs on, one page a key, and lists on page R   }
+{                     what it cannot read (the boot ROM's results at    }
+{                     $180-$2AF) instead of guessing.  The skeleton     }
+{                     (Filer handshake, menus, the two-phase loop) is   }
+{                     ESPFuji Driver REV L's (EFD-MAIN), the driver     }
+{                     parts left out.  The OS calls are in TTL-INFO.    }
+{                                                                        }
+{ Keys: S summary, V volumes, D devices, M memory, P settings, R boot   }
+{ ROM results, N network, C disk contents (REV E), T plain/technical view, ? help, Q Save & Put Away.  A page longer than the }
+{ window shows in parts: its key again shows the next part.             }
+
+uses (*$U HwInt.obj *)     HwInt,
+     (*$U UnitStd.obj *)   UnitStd,
+     (*$U UnitHz.obj *)    UnitHz,
+     (*$U Storage.obj *)   Storage,
+     (*$U QuickDraw.obj *) QuickDraw,
+     (*$U Fontmgr.obj *)   FontMgr,
+     (*$U SysCall.obj *)   SysCall,
+     (*$U wm.events.obj *) Events,
+     (*$U wm.folders.obj *) Folders,
+     (*$U wm.menus.obj *)  Menus,
+     (*$U AlertMgr.obj *)  AlertMgr,
+     (*$U WMLstd.obj *)    WMLstd,
+     (*$U WMlCrs.obj *)    WMLCrs,
+     (*$U FilerComm.obj *) FilerComm,
+     (*$U TTL/GLOBALS.OBJ *) TtlGlobals,
+     (*$U TTL/INFO.OBJ *)    TtlInfo,
+     (*$U TTL/GFX.OBJ *)     TtlGfx,
+     (*$U TTL/NET.OBJ *)     TtlNet,
+     (*$U TTL/CAT.OBJ *)     TtlCat;
+
+var
+   termErr : integer;
+
+{------------------------------------------------------------------------}
+{ The three required callbacks.                                          }
+{------------------------------------------------------------------------}
+
+function OutOfHeapSpace (hz : THz; bytesNeeded : integer) : integer;
+begin
+   OutOfHeapSpace := 0
+end;
+
+procedure AlertFailed;
+var err : integer;
+begin
+   if initing then begin
+      TellFiler(err, initFailed, noMemory, nil);
+      Halt
+   end
+end;
+
+procedure LastWishes (environPtr : p_env_blk; excepDataPtr : p_ex_data);
+begin
+   ImDying;
+   Halt
+end;
+
+{------------------------------------------------------------------------}
+{ Menus.                                                                 }
+{------------------------------------------------------------------------}
+
+procedure PutUpMenus;
+var m : integer;
+begin
+   ClearMenuBar;
+   for m := mFile to lastBarMenu do
+      InsertMenu(myMenus[m], 0);
+   DrawMenuBar
+end;
+
+{------------------------------------------------------------------------}
+{ The pane.                                                              }
+{------------------------------------------------------------------------}
+
+{ REV D: page S plain, four boxes.  1 Machine and 2 Disks on rows 3-8, }
+{ 3 Slots & devices and 4 Clock & network on rows 10-15; a box is its   }
+{ heading row and bxRows rows.  BxCol = its value column from its left. }
+
+function BxL (b : integer) : integer;
+begin
+   if b = 2 then begin
+      if pgKey = 'N' then BxL := 310 else BxL := 340     { REV F }
+   end
+   else if b = 4 then BxL := 430 else BxL := 10
+end;
+
+function BxR (b : integer) : integer;
+begin
+   if b = 1 then begin
+      if pgKey = 'N' then BxR := 300 else BxR := 330     { REV F }
+   end
+   else if b = 3 then BxR := 420 else BxR := 690
+end;
+
+function BxRw (b : integer) : integer;
+begin
+   if b <= 2 then BxRw := 3 else BxRw := 10
+end;
+
+function BxCol (b : integer) : integer;
+begin
+   if pgKey = 'N' then begin            { REV F: page N plain }
+      if b = 1 then BxCol := 85 else if b = 2 then BxCol := 100
+      else if b = 3 then BxCol := 115 else BxCol := 90
+   end
+   else if b = 2 then BxCol := 135 else if b = 3 then BxCol := 90 else if b = 4 then BxCol := 80
+   else BxCol := 100
+end;
+
+procedure DrawShow;
+{ Repaint the whole pane.  ClipRect after SetPort: InstallTool's        }
+{ default rectangle is smaller than our window (LOS note 76).  REV D:   }
+{ each line at its row and x; a mark first (the text moves mkWid       }
+{ right); a '|' splits label and value (the value at lnCx); a heading  }
+{ is drawn twice, one pixel apart (bold without TextFace); then the    }
+{ pictures; on page S plain the four box frames first.                  }
+var fi : FontInfo;
+    i, x, g, k, p, n, top : integer;
+    a, b : Str255;
+begin
+   if myWindow = nil then
+      exit(DrawShow);
+   ftInv := false;                      { REV F: everything is drawn anew, in normal video }
+   SetPort(myWindow);
+   ClipRect(myWindow^.portRect);
+   EraseRect(myWindow^.portRect);
+   GetFontInfo(fi);
+   if pgBoxed then
+      for k := 1 to 4 do
+         GxFrame(BxL(k), 6 + (BxRw(k) - 1) * lineHt - 3, BxR(k),
+                 6 + (BxRw(k) + bxRows) * lineHt + 2, 6 + BxRw(k) * lineHt - 1)
+   else
+      for k := 1 to rpFrN do begin       { REV G: the boxes of a plain page }
+         p := 0;
+         n := 0;
+         top := 0;
+         for i := 1 to statCnt do
+            if abs(lnFr[i]) = k then begin
+               if (p = 0) or (lnRow[i] < p) then begin
+                  p := lnRow[i];
+                  top := lnFr[i]
+               end;
+               if lnRow[i] > n then n := lnRow[i]
+            end;
+         if p > 0 then begin
+            g := 0;
+            if (top < 0) and (n > p) then g := 6 + p * lineHt - 1;    { the title's rule }
+            GxFrame(10, 6 + (p - 1) * lineHt - 3, winW - 10, 6 + n * lineHt + 2, g)
+         end
+      end;
+   for i := 1 to statCnt do begin
+      top := 6 + (lnRow[i] - 1) * lineHt;
+      x := lnX[i];
+      k := lnMk[i];
+      if (k = mkOk) or (k = mkWarn) or (k = mkCard) or (k = mkEmpty) then begin
+         GxMark(k, x, top);
+         x := x + mkWid
+      end;
+      a := statLine[i];
+      n := length(a);
+      p := pos('|', a);
+      b := '';
+      if p > 0 then begin
+         if p < n then b := copy(a, p + 1, n - p);
+         if p > 1 then a := copy(a, 1, p - 1) else a := ''
+      end;
+      if length(a) > 0 then begin
+         MoveTo(x, top + fi.ascent);
+         DrawString(a);
+         if k = mkHead then begin
+            MoveTo(x + 1, top + fi.ascent);
+            DrawString(a)
+         end
+      end;
+      if length(b) > 0 then begin
+         if lnCx[i] > x then x := lnCx[i];
+         MoveTo(x, top + fi.ascent);
+         DrawString(b)
+      end
+   end;
+   for i := 1 to statCnt do begin
+      g := lnGx[i];
+      if (g >= 1) and (g <= gxN) then
+         GxDraw(g, lnX[i] - gxTx[g], 6 + (lnRow[i] - 1) * lineHt)
+   end
+end;
+
+procedure FootDraw (inv : boolean);
+{ REV F: "Its key again: next part." at the start of the foot line (row  }
+{ 17, x 10, as DrawShow draws it) in normal (inv FALSE) or inverse video. }
+{ Harbor Raid's way (BSH-MAIN DrawClock, proven on the 2/10): erase, a   }
+{ black bar, the text in TextMode(srcXor) = white, then srcOr again.     }
+{ The whole state is drawn each time: nothing is toggled blind.          }
+var r   : Rect;
+    fi  : FontInfo;
+    s   : Str255;
+    top : integer;
+begin
+   if myWindow = nil then
+      exit(FootDraw);
+   SetPort(myWindow);
+   ClipRect(myWindow^.portRect);
+   GetFontInfo(fi);
+   s := 'Its key again: next part.';
+   top := 6 + (bodyMax + 2) * lineHt;
+   SetRect(r, 6, top, 14 + StringWidth(s), top + lineHt);
+   PenNormal;
+   EraseRect(r);
+   if inv then begin
+      PaintRect(r);
+      TextMode(srcXor)
+   end;
+   MoveTo(10, top + fi.ascent);
+   DrawString(s);
+   TextMode(srcOr)
+end;
+
+procedure FootOff;
+{ REV F: back to normal video (before any event is handled: a menu, an  }
+{ alert, a key, the window going inactive, an update).                  }
+begin
+   if ftInv then begin
+      ftInv := false;
+      FootDraw(false)
+   end
+end;
+
+procedure FootTick;
+{ REV F: from the idle loop only (no event waiting, the window active):  }
+{ every 500 ms the other video, i.e. one blink a second.  A Timer that   }
+{ wrapped (ftAt far ahead) changes at once.                               }
+var now : longint;
+begin
+   if not ftBlink then
+      exit(FootTick);
+   now := Timer;
+   if (now >= ftAt) or (ftAt - now > 1000) then begin
+      ftInv := not ftInv;
+      FootDraw(ftInv);
+      ftAt := now + 500
+   end
+end;
+
+procedure AddLine (var s : StatStr);
+{ REV D: a new pane line sits on the next row at x 10, its value column }
+{ at pgCol, no mark and no picture; ShowPart changes what differs.      }
+begin
+   if statCnt < maxLines then begin
+      statCnt := statCnt + 1;
+      statLine[statCnt] := s;
+      lnGx[statCnt] := 0;
+      lnMk[statCnt] := mkNone;
+      lnRow[statCnt] := statCnt;
+      lnX[statCnt] := 10;
+      lnCx[statCnt] := pgCol;
+      lnFr[statCnt] := 0                 { REV G }
+   end;
+   if not quiet then DrawShow
+end;
+
+procedure RpParts;
+{ REV E: cut the page into parts by blocks (rpBk: 1 = a block starts,   }
+{ 2 = a part starts, 0 = the line goes on with the block above).  A     }
+{ block goes whole onto the next part when it does not fit; only a      }
+{ block longer than a part is split.  A blank line that would open a    }
+{ part is dropped.  ptN parts, part k from report line ptTop[k].        }
+var i, j, k, len, cur : integer;
+    newPt, more : boolean;
+begin
+   ptN := 1;
+   ptTop[1] := 1;
+   cur := 0;
+   i := 1;
+   while i <= rpCnt do begin
+      j := i;
+      while (j < rpCnt) and (rpBk[j + 1] = 0) do
+         j := j + 1;
+      len := j - i + 1;
+      newPt := (cur > 0) and ((rpBk[i] = 2) or (cur + len > bodyMax));
+      if newPt and (ptN < maxPt) then begin
+         ptN := ptN + 1;
+         ptTop[ptN] := i;
+         cur := 0
+      end;
+      if (cur = 0) and (ptN > 1) and (len = 1) and (length(rpLine[i]) = 0) then begin
+         if i < rpCnt then ptTop[ptN] := i + 1    { a blank line does not open a part }
+         else ptN := ptN - 1                      { nor make one alone }
+      end
+      else begin
+         cur := cur + len;
+         while (cur > bodyMax) and (ptN < maxPt) do begin    { a block longer than a part }
+            ptN := ptN + 1;
+            ptTop[ptN] := ptTop[ptN - 1] + bodyMax;
+            cur := cur - bodyMax
+         end
+      end;
+      i := j + 1
+   end;
+   { No widow: a last part of one or two lines takes one-line blocks from }
+   { the end of the part before (not a blank, not across a forced break). }
+   if ptN >= 2 then begin
+      k := ptTop[ptN];
+      more := (rpBk[k] <> 2) and (rpCnt - k + 1 <= 2);
+      while more do begin
+         more := (k - 1 > ptTop[ptN - 1] + 1) and (rpBk[k - 1] >= 1) and (rpBk[k] >= 1);
+         if more then more := length(rpLine[k - 1]) > 0;
+         if more then begin
+            k := k - 1;
+            more := rpCnt - k + 1 < 3
+         end
+      end;
+      ptTop[ptN] := k
+   end
+end;
+
+procedure ShowPart;
+{ The page on show, part pgPart: a head line, at most bodyMax report    }
+{ lines, a blank line and the key line = 17 lines.  REV D: page S plain }
+{ puts each report line in its box instead.  REV E: parts by blocks.    }
+var row   : StatStr;
+    big   : Str255;
+    s1, s2 : Str255;
+    i, last, nPart, part, b, r, top : integer;
+    cnt   : array [1..4] of integer;
+begin
+   quiet := true;
+   statCnt := 0;
+   RpParts;
+   nPart := ptN;
+   if pgBoxed then nPart := 1;
+   if (pgPart < 1) or (pgPart > nPart) then pgPart := 1;
+   part := pgPart;
+   top := ptTop[part];
+   big := concat(ttlVersion, '      ', rpTitle);    { REV D: 6 spaces (was 8) }
+   if nPart > 1 then begin
+      TiNum(part, s1);
+      TiNum(nPart, s2);
+      big := concat(big, '  (part ', s1, ' of ', s2, ')')
+   end;
+   if ttTech then big := concat(big, '   technical view');
+   if length(big) > 80 then                { REV D: a StatStr holds 80 }
+      row := copy(big, 1, 80)
+   else
+      row := big;
+   AddLine(row);
+   if pgBoxed then begin                { REV D: page S plain, in boxes }
+      for b := 1 to 4 do
+         cnt[b] := 0;
+      for i := 1 to rpCnt do begin
+         b := rpBx[i];
+         if (b >= 1) and (b <= 4) then
+            if cnt[b] <= bxRows then begin
+               r := BxRw(b) + cnt[b];
+               cnt[b] := cnt[b] + 1;
+               AddLine(rpLine[i]);
+               lnRow[statCnt] := r;
+               lnMk[statCnt] := rpMk[i];
+               lnX[statCnt] := BxL(b) + 8;
+               lnCx[statCnt] := BxL(b) + BxCol(b);
+               lnGx[statCnt] := rpGx[i];
+               if (rpGx[i] >= 1) and (rpGx[i] <= gxN) then
+                  lnX[statCnt] := gxTx[rpGx[i]] + BxL(b)
+            end
+      end
+   end
+   else begin
+      if part < nPart then last := ptTop[part + 1] - 1 else last := rpCnt;
+      if last > top + bodyMax - 1 then last := top + bodyMax - 1;
+      for i := top to last do begin
+         AddLine(rpLine[i]);
+         lnGx[statCnt] := rpGx[i];      { REV B: its picture, if any }
+         lnMk[statCnt] := rpMk[i];      { REV D: its mark }
+         if (rpGx[i] >= 1) and (rpGx[i] <= gxN) then
+            lnX[statCnt] := gxTx[rpGx[i]];
+         b := rpFr[i];                  { REV G: in a box: 8 px in }
+         if (b >= 1) and (b <= rpFrN) then begin
+            lnX[statCnt] := lnX[statCnt] + 8;
+            lnCx[statCnt] := pgCol + 8;
+            if frTi[b] = i then lnFr[statCnt] := -b else lnFr[statCnt] := b
+         end
+      end;
+      for i := last + 1 to top + bodyMax - 1 do begin
+         row := '';
+         AddLine(row)
+      end;
+      row := '';
+      AddLine(row)
+   end;
+   if (nPart > 1) and (part < nPart) then
+      row := 'Its key again: next part.   S V C D M P R N pages   T view   ? help   Q away'
+   else if (nPart > 1) and (pgKey = 'N') then     { REV G: the last part says what the key does }
+      row := 'Its key again: asks again.   S V C D M P R N pages   T view   ? help   Q away'
+   else if (nPart > 1) and (pgKey = 'C') and (tcDsN > 1) then
+      row := 'Its key again: next disk.   S V C D M P R N pages   T view   ? help   Q away'
+   else if nPart > 1 then
+      row := 'Its key again: back to part 1.  S V C D M P R N pages   T view   ? help   Q away'
+   else
+      row := 'S summary V volumes C contents D devices M memory P settings R ROM N net T ? Q';
+   AddLine(row);
+   lnRow[statCnt] := bodyMax + 3;       { the key line is always row 17 }
+   quiet := false;
+   DrawShow;
+   ftBlink := (nPart > 1) and (part < nPart);    { REV F: more parts follow: blink }
+   ftInv := false;
+   ftAt := Timer + 500
+end;
+
+procedure ShowAsk;
+{ REV B: page N takes a few seconds when no ESPFuji answers: say so    }
+{ before asking.                                                        }
+var row : StatStr;
+begin
+   quiet := true;
+   statCnt := 0;
+   pgBoxed := false;                    { REV D: no box frames on this screen }
+   ftBlink := false;                    { REV F }
+   row := concat(ttlVersion, '      Network (ESPFuji)');
+   AddLine(row);
+   row := 'Asking the ESPFuji on this tool''s disk ...';
+   AddLine(row);
+   quiet := false;
+   DrawShow
+end;
+
+procedure ShowPage (k : char);
+{ Build page k fresh from the OS, or, when k is the page on show and   }
+{ it has more parts, move to its next part.  REV B: page N, after its  }
+{ last part, asks the ESPFuji again.                                    }
+{ REV E: parts by blocks (pgPart of ptN); page C after its last part   }
+{ shows the next disk.                                                  }
+var again, onC : boolean;
+begin
+   again := (k = pgKey) and (ptN > 1) and (not pgBoxed);
+   if again and ((k = 'N') or (k = 'C')) then
+      if pgPart >= ptN then again := false;
+   if again then begin
+      pgPart := pgPart + 1;
+      if pgPart > ptN then pgPart := 1
+   end
+   else begin
+      pgPart := 1;
+      onC := (pgKey = 'C');
+      pgKey := k;
+      if k = 'N' then begin
+         ShowAsk;
+         PgNet
+      end
+      else if k = 'C' then begin        { REV E }
+         if onC then PgCat(1) else PgCat(0)
+      end
+      else if k = 'S' then PgSum
+      else if k = 'V' then PgVols
+      else if k = 'D' then PgDevs
+      else if k = 'M' then PgMem
+      else if k = 'P' then PgSets
+      else if k = 'R' then PgRom
+      else PgHelp
+   end;
+   ShowPart
+end;
+
+procedure ToggleView;
+{ REV D: T.  The page on show again in the other view, at the same part }
+{ when it still has it.  Page N is built from the answers it has: the   }
+{ drive is not asked again.                                              }
+var keep : integer;
+begin
+   ttTech := not ttTech;
+   keep := pgPart;
+   if pgBoxed then keep := 1;
+   if pgKey = 'N' then TnRedo
+   else if pgKey = 'C' then PgCat(2)    { REV E: the same disk again }
+   else if pgKey = 'S' then PgSum
+   else if pgKey = 'V' then PgVols
+   else if pgKey = 'D' then PgDevs
+   else if pgKey = 'M' then PgMem
+   else if pgKey = 'P' then PgSets
+   else if pgKey = 'R' then PgRom
+   else if pgKey = '?' then PgHelp
+   else begin
+      pgKey := 'S';
+      PgSum
+   end;
+   RpParts;
+   if (keep >= 1) and (keep <= ptN) and (not pgBoxed) then pgPart := keep else pgPart := 1;
+   ShowPart
+end;
+
+procedure PutAway;
+var err : integer;
+begin
+   ftBlink := false;                    { REV F }
+   ftInv := false;
+   TellFiler(err, docClosd, docPutBack, myWindow);
+   myWindow := nil
+end;
+
+procedure PlainKey (ch : char);
+{ Keys without the Apple key. }
+begin
+   if (ch = 'S') or (ch = 's') then ShowPage('S')
+   else if (ch = 'V') or (ch = 'v') then ShowPage('V')
+   else if (ch = 'D') or (ch = 'd') then ShowPage('D')
+   else if (ch = 'M') or (ch = 'm') then ShowPage('M')
+   else if (ch = 'P') or (ch = 'p') then ShowPage('P')
+   else if (ch = 'R') or (ch = 'r') then ShowPage('R')
+   else if (ch = 'N') or (ch = 'n') then ShowPage('N')
+   else if (ch = 'C') or (ch = 'c') then ShowPage('C')
+   else if (ch = 'T') or (ch = 't') then ToggleView
+   else if (ch = '?') or (ch = '/') then ShowPage('?')
+   else if (ch = 'Q') or (ch = 'q') then PutAway
+end;
+
+{------------------------------------------------------------------------}
+{ Window.                                                                }
+{------------------------------------------------------------------------}
+
+procedure doUpdateEvent (normal : boolean; window : WindowPtr);
+begin
+   if normal then BeginUpdate(window);
+   DrawShow;
+   if normal then EndUpdate(window)
+end;
+
+procedure InitNewDoc (window : WindowPtr);
+begin
+   myWindow := window;
+   TakeWindow(myWindow);
+   FolderSize(myWindow, winW, winH, false);
+   SetPort(myWindow);
+   ClipRect(myWindow^.portRect);
+   ValidRect(myWindow^.portRect);
+
+   pgKey := ' ';
+   ShowPage('S');
+   doUpdateEvent(false, myWindow);
+
+   if activeFolder = myWindow then
+      PutUpMenus
+end;
+
+procedure DoFilerEvent;
+var wantsOpen : boolean;
+begin
+   HandleFilerOp(wantsOpen);
+   if wantsOpen then
+      InitNewDoc(theEvent.who)
+end;
+
+{------------------------------------------------------------------------}
+{ Commands and events.                                                   }
+{------------------------------------------------------------------------}
+
+procedure MenuCommand (menu, item : integer);
+begin
+   case menu of
+
+      mFile :
+         case item of
+            miAsideAll : DoFilingCmd(cmdClosAll);
+            miAside    : DoFilingCmd(cmdClose);
+            miPutAway  : PutAway;
+         end;
+
+      mLook :
+         case item of
+            miSum  : ShowPage('S');
+            miVols : ShowPage('V');
+            miDevs : ShowPage('D');
+            miMem  : ShowPage('M');
+            miSets : ShowPage('P');
+            miRom  : ShowPage('R');
+            miNet  : ShowPage('N');
+            miView : ToggleView;
+            miCat  : ShowPage('C');
+         end;
+
+      mHelp :
+         case item of
+            miHelpUse : ShowPage('?');
+         end;
+
+      mVer :
+         case item of
+            miAbout : NoteAlert(allAlerts, alrtAbou);
+         end;
+
+   end
+end;
+
+procedure ProcessTheEvent;
+var theMenu, theItem : integer;
+begin
+   if theEvent.what <> nilEvent then
+      FootOff;                          { REV F: normal video before anything else }
+   case theEvent.what of
+
+      buttonDown :
+         if theEvent.who = menuFolder then begin
+            MenuSelect(theEvent.where, theMenu, theItem);
+            if (theMenu <> 0) and (theItem <> 0) then
+               MenuCommand(theMenu, theItem);
+            HiLiteMenu(0)
+         end;
+
+      buttonUp :
+         ;
+
+      keyDown :
+         if (theEvent.who = myWindow) and (not theEvent.repeatKey) then begin
+            if theEvent.appleKey then begin
+               MenuKey(theEvent.ascii, theMenu, theItem);
+               if theMenu <> 0 then begin
+                  HiLiteMenu(theMenu);
+                  MenuCommand(theMenu, theItem);
+                  HiLiteMenu(0)
+               end
+            end
+            else
+               PlainKey(theEvent.ascii)
+         end;
+
+      folderActivate :
+         begin
+            TakeControl(theEvent, false, false);
+            PutUpMenus;
+            ftAt := Timer + 500         { REV F }
+         end;
+
+      folderDeactivate :
+         GiveControl(theEvent);
+
+      folderUpdate :
+         if theEvent.who = myWindow then
+            doUpdateEvent(true, theEvent.who)
+         else begin
+            BeginUpdate(theEvent.who);
+            EndUpdate(theEvent.who)
+         end;
+
+      folderMoved :
+         ;
+
+      filerEvent :
+         DoFilerEvent;
+
+      abortEvent, diedEvent, diskEvent, catalogEvent, nilEvent :
+         ;
+
+      otherwise
+
+   end
+end;
+
+{------------------------------------------------------------------------}
+{ Initialize.  Every global is set here (LOS pitfall 28: Lisa Pascal     }
+{ does not clear globals).                                               }
+{------------------------------------------------------------------------}
+
+procedure Initialize;
+var err      : integer;
+    schedErr : integer;
+    pcInfo   : procinfoRec;
+    excName  : t_ex_name;
+    myPrefix : TParamAlert;
+    cutAt    : integer;
+begin
+   initing := true;
+
+   excName := 'SYS_TERMINATE';
+   Declare_Excep_Hdl(err, excName, @LastWishes);
+   if err <> 0 then begin
+      TellFiler(err, initFailed, noMemory, nil);
+      halt
+   end;
+
+   toldToDie := false;
+   myWindow  := nil;
+   statCnt   := 0;
+   quiet     := false;
+   rpCnt     := 0;
+   rpTitle   := '';
+   pgKey     := ' ';
+   pgTop     := 1;
+   tiDvN     := 0;
+   tiDvAll   := 0;
+   tiDvEc    := 0;
+   tiPmEc    := 0;
+   tiBoot    := '';
+   tiBootEc  := 0;
+   tiOwnPath := '';
+   tiPathEc  := 0;
+   gxN       := 0;                       { REV B }
+   for cutAt := 1 to maxRp do
+      rpGx[cutAt] := 0;
+   for cutAt := 1 to maxLines do begin
+      lnGx[cutAt] := 0;
+      lnMk[cutAt] := mkNone;             { REV D }
+      lnRow[cutAt] := cutAt;
+      lnX[cutAt] := 10;
+      lnCx[cutAt] := 150
+   end;
+   for cutAt := 1 to maxRp do begin
+      rpMk[cutAt] := mkNone;
+      rpBx[cutAt] := 0;
+      rpBk[cutAt] := 1                   { REV E }
+   end;
+   rpJoin := 0;
+   rpNewPt := false;
+   rpFrCur := 0;                         { REV G }
+   rpFrN := 0;
+   rpGlue := 0;
+   for cutAt := 1 to maxRp do
+      rpFr[cutAt] := 0;
+   for cutAt := 1 to maxFr do
+      frTi[cutAt] := 0;
+   for cutAt := 1 to maxLines do
+      lnFr[cutAt] := 0;
+   ptN := 1;
+   for cutAt := 1 to maxPt do
+      ptTop[cutAt] := 1;
+   pgPart := 1;
+   ttTech := false;
+   pgBoxed := false;
+   pgCol := 150;
+   ftBlink := false;                    { REV F }
+   ftInv := false;
+   ftAt := 0;
+   GxInit;
+   TnInit;
+   TcInit;                               { REV E }
+
+   InitHeap(@myZone[0], @myZone[maxHeap], @OutOfHeapSpace);
+
+   Sched_Class(schedErr, false);
+   Info_Process(err, My_ID, pcInfo);
+   Sched_Class(schedErr, true);
+
+   cutAt := pos('}', pcInfo.progpathname);
+   if (cutAt = 0) or (cutAt > 40) then begin
+      TellFiler(err, initFailed, internalError, nil);
+      halt
+   end;
+   myPrefix := copy(pcInfo.progpathname, 1, cutAt);
+
+   InitMP(theHeap, myPrefix, @AlertFailed, alertVerNum,
+          @myMenus[mFile], allAlerts, err);
+   if err > 0 then begin
+      TellFiler(err, initFailed, noMemory, nil);
+      halt
+   end;
+
+   InitWmlCrs(err);
+   if err <> 0 then begin
+      TellFiler(err, initFailed, noDiskSpace, nil);
+      halt
+   end;
+
+   SetPort(deskPort);
+
+   initing := false
+end;
+
+{------------------------------------------------------------------------}
+{ The main program -- two-phase loop, nothing to do when idle.           }
+{------------------------------------------------------------------------}
+
+begin { main program }
+
+   InitGraf(@thePort);
+   OpenWm;
+   Initialize;
+
+   repeat
+
+      while not (ImActive or toldToDie) do begin
+         GetEvent(theEvent);
+         ProcessTheEvent
+      end;
+
+      while ImActive and (not toldToDie) do begin
+         if EventAvail then begin
+            GetEvent(theEvent);
+            ProcessTheEvent
+         end
+         else begin
+            FootTick;                   { REV F: the foot line blinks here only }
+            LetOthersRun
+         end
+      end;
+
+   until toldToDie;
+
+   termErr := 0
+end.

@@ -1,0 +1,27 @@
+$EXEC
+${ REV A 17-Nov-2026  First build (from EFD-INSTALL REV A).                 }
+${==========================================================================}
+${ TTL-INSTALL.TEXT -- register Lisa TattleTale (tool 419328) with the     }
+${ Office System.  Run AFTER TTL/MAKE:   R <TTL/INSTALL                    }
+${                                                                          }
+${ InstallTool asks exactly six questions, and every answer -- the Y/N    }
+${ ones included -- must be followed directly by RETURN.  So each answer  }
+${ below sits alone on its line with NOTHING after it; the explanations  }
+${ are on these dollar-brace lines, which the exec drops entirely.  The   }
+${ device answer is the empty line (RETURN = PARAPORT).                   }
+${                                                                          }
+${   1  overwrite an existing tool with the same number?  Y               }
+${   2  device the tool is on  [PARAPORT]                  RETURN          }
+${   3  tool id number                                     419328          }
+${   4  does the tool create documents?                    N               }
+${   5  specify a different opening rectangle?             N               }
+${   6  name of the tool                                   Lisa TattleTale }
+${==========================================================================}
+R{un}InstallTool
+Y
+
+419328
+N
+N
+Lisa TattleTale
+$ENDEXEC

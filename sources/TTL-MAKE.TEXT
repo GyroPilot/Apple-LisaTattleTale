@@ -1,0 +1,26 @@
+$EXEC
+${ REV B 17-Nov-2026  Same recipe; COMP and LINK carry GFX and NET.         }
+${ REV A 17-Nov-2026  First build (from EFD-MAKE REV A).  Icon TTLICONA.    }
+${==========================================================================}
+${ TTL-MAKE.TEXT -- build Lisa TattleTale: compile, link, put the Obj and  }
+${ ICON files in place as tool 419328, compile the phrase file.  THEN run  }
+${ TTL/INSTALL (R <TTL/INSTALL).  Same two-exec recipe as EFD-MAKE.        }
+${                                                                          }
+${ TTL/ICON.BIN must be on the disk before this runs.                      }
+${==========================================================================}
+$SUBMIT TTL/COMP
+$SUBMIT TTL/LINK
+${                                                                          }
+F{ilemgr}D{elete}~{T419328~}Obj
+Y{es}D{elete}~{T419328~}PHRASE
+Y{es}D{elete}~{T419328~}ICON
+Y{es}C{opy}TTL/TTL.OBJ
+~{T419328~}Obj
+C{opy}TTL/ICON.BIN
+~{T419328~}ICON
+Q{uit}
+${                                                                          }
+R{un}Alert
+TTL/ALERTS.TEXT
+~{T419328~}
+$ENDEXEC

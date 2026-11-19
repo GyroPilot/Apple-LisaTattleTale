@@ -1,0 +1,2057 @@
+unit TtlInfo;
+
+{ TTL-INFO.TEXT -- Lisa TattleTale  ***  1.0  ***                        }
+{ 1.0   18-Nov-2026  Release 1.0 = REV G as tested on the 2/10, with the  }
+{                     version, the About text and free space never     }
+{                     below 0.                                         }
+{ REV G 18-Nov-2026  Tim: "can we add boxes to all of the non-technical  }
+{                     screens?"  RpFrame starts a box (plain view only; }
+{                     a blank line before it), RpHead a bold title in   }
+{                     plain (a plain line in technical).  V, D, M, P, R  }
+{                     and ? in boxes; R plain in words (PgRomP), the $  }
+{                     table only in the technical view.  The clock box  }
+{                     of S: "1980-1995 only" (LibHW-DOC: the clock chip }
+{                     keeps the year in 4 bits from 1980).              }
+{ REV F 18-Nov-2026  Tim, after REV E on the 2/10: card ID 2 is the     }
+{                     "Apple Parallel 2-Port card" (his words).  RpBox, }
+{                     TiCard and TiClkSh exported (page N plain boxes,  }
+{                     page C's head).                                   }
+{ REV E 18-Nov-2026  Blocks: every RpAdd is one block (its wrapped      }
+{                     lines stay together); RpGroup .. RpEnd makes the  }
+{                     lines between one block; RpBreak starts a new     }
+{                     part.  MAIN cuts a page into parts by blocks.     }
+{                     A line with a '|' wraps by the room right of its  }
+{                     value column (pgCol), not by 74 characters.       }
+{                     Slot cards: ID 2 = 2-Port card, ID 5 = Priam card }
+{                     (Apple: APIN-OFFICE Port2ID, PriamID; APDM-ENTRY  }
+{                     SetUserDev).  What is on a slot leaves out the    }
+{                     card's own entry (no I/O, connector 0) and uses   }
+{                     the desktop's words ("port 1")  .  Desktop     }
+{                     names of volumes (dDesk, read by TtlCat from each }
+{                     volume's desktop catalog) on S, V and D.          }
+{ REV D 18-Nov-2026  Tim, 17 Nov: the pages are "a little crowded and   }
+{                     busy".  PLAIN VIEW by default: a source tag is    }
+{                     written between '~' marks (or from a '~' to the   }
+{                     end) and RpAdd drops it unless ttTech (key T).    }
+{                     A '|' in a line starts its value column (MAIN     }
+{                     draws the rest at pgCol).  Marks (RpMark): check, }
+{                     warning, card, empty slot.  Page S plain = four   }
+{                     boxes (PgSumB, RpBox): Machine, Disks, Slots &    }
+{                     devices, Clock & network; technical = the REV C   }
+{                     list (PgSumT).  Slot cards named from the boot    }
+{                     ROM source only (TiCard), with what the OS lists  }
+{                     on the slot (TiAtt).  A volume over 95 percent    }
+{                     full gets a warning (TiFull).  S in its own code  }
+{                     segment TTLSum.                                    }
+{ REV C 17-Nov-2026  Help: the stray wrap of "memory." is gone.         }
+{ REV B 17-Nov-2026  Pictures (TtlGfx): RpGfx adds a report line with a  }
+{                     picture; the memory bar on S and M, the slots on  }
+{                     S, a used/free bar per volume on V, a disk glyph  }
+{                     on D.  S and ? mention page N (TtlNet).  RpBlank, }
+{                     TiClock, TiMonNm, Ti2Dig, TiYesNo now exported.   }
+{ REV A 17-Nov-2026  First build.  Every OS call of the tool is here;    }
+{                     each Pg routine fills the report lines rpLine of  }
+{                     TtlGlobals for one page, and MAIN shows them.     }
+{                                                                        }
+{ Only calls found in the Lisa OS source and in the 1984 SysCall.Obj    }
+{ interface on the Workshop disk are used:                               }
+{   MACH_INFO       cpu board, I/O board, total memory (the OS reads    }
+{                   the boot ROM's figure at $2A8 for it)                }
+{   CARDS_EQUIPPED  the ID field of the card in each slot               }
+{   OSBOOTVOL       the name of the boot device                         }
+{   Read_PMem       parameter memory (read only; never written)         }
+{   GetNxtConfig    the device list, built-ins then configured ones,   }
+{                   walked the way the Desktop Manager does it at start }
+{                   (APDM-ENTRY InitFEntry, without its Unmount)         }
+{   LOOKUP          each device; the boot volume's SYSTEM.OS file       }
+{   mem_info, Info_Process, info_ldsn, info_dataseg   this process      }
+{   HwInt           DateTime, Keyboard, Legends, Contrast, DimContrast, }
+{                   Volume, FadeDelay, RepeatRate, ScreenSize, Timer    }
+{ Nothing here writes anything (page N, in TtlNet, writes request pages }
+{ into the ESPFuji mailbox file and nothing else).  The ROM results at  }
+{ $180-$2AF                                                              }
+{ are outside a tool's address space: page R lists them as needing the }
+{ ESPFuji driver (a later REV), and says which ones the OS gives too.   }
+
+INTERFACE
+
+uses (*$U HwInt.obj *)     HwInt,
+     (*$U UnitStd.obj *)   UnitStd,
+     (*$U UnitHz.obj *)    UnitHz,
+     (*$U Storage.obj *)   Storage,
+     (*$U QuickDraw.obj *) QuickDraw,
+     (*$U Fontmgr.obj *)   FontMgr,
+     (*$U SysCall.obj *)   SysCall,
+     (*$U wm.events.obj *) Events,
+     (*$U wm.folders.obj *) Folders,
+     (*$U wm.menus.obj *)  Menus,
+     (*$U AlertMgr.obj *)  AlertMgr,
+     (*$U WMLstd.obj *)    WMLstd,
+     (*$U WMlCrs.obj *)    WMLCrs,
+     (*$U FilerComm.obj *) FilerComm,
+     (*$U TTL/GLOBALS.OBJ *) TtlGlobals;
+
+procedure RpClear;
+procedure RpGroup;
+procedure RpEnd;
+procedure RpBreak;
+procedure RpAdd   (var s : Str255);
+procedure RpBlank;
+procedure RpFrame (k : integer);
+procedure RpHead  (var s : Str255);
+procedure RpGfx   (kind : integer; a, b, c : longint; tx : integer; var s : Str255);
+procedure RpMark  (k : integer; var s : Str255);
+procedure TiClock (var t : Str255);
+procedure TiMonNm (m : integer; var nm : Str255);
+procedure Ti2Dig  (n : integer; var t : Str255);
+procedure TiYesNo (b : boolean; var t : Str255);
+procedure TiNum   (n : longint; var t : Str255);
+procedure TiNumC  (n : longint; var t : Str255);
+procedure TiHex   (n : longint; nd : integer; var t : Str255);
+procedure TiMonLen (y, m : integer; var n : integer);
+procedure TiScan;
+procedure TiDskAll;
+procedure TiWhere (i : integer; var t : Str255);
+procedure RpBox   (b, k : integer; var s : Str255);
+procedure TiCard  (id : longint; var t : Str255);
+procedure TiClkSh (var ok : boolean; var d, tm : Str255);
+procedure PgSum;
+procedure PgVols;
+procedure PgDevs;
+procedure PgMem;
+procedure PgSets;
+procedure PgRom;
+procedure PgHelp;
+
+
+IMPLEMENTATION
+
+{$S TTLInfo}
+
+{------------------------------------------------------------------------}
+{ The report lines.                                                      }
+{------------------------------------------------------------------------}
+
+procedure RpClear;
+begin
+   rpCnt := 0;
+   rpTitle := '';
+   gxN := 0;
+   rpWrap := 74;
+   pgBoxed := false;                    { REV D }
+   pgCol := 150;
+   rpJoin := 0;                         { REV E }
+   rpNewPt := false;
+   rpFrCur := 0;                        { REV G }
+   rpFrN := 0;
+   rpGlue := 0
+end;
+
+procedure RpOne (var s : StatStr);
+begin
+   if rpCnt < maxRp then begin
+      rpCnt := rpCnt + 1;
+      rpLine[rpCnt] := s;
+      rpGx[rpCnt] := 0;
+      rpMk[rpCnt] := mkNone;            { REV D }
+      rpBx[rpCnt] := 0;
+      rpBk[rpCnt] := 1;                 { REV E: a block starts here ... }
+      if rpNewPt then
+         rpBk[rpCnt] := 2               { ... or a new part }
+      else if rpJoin = 2 then
+         rpBk[rpCnt] := 0;              { ... or it goes on with the group }
+      rpNewPt := false;
+      if rpJoin = 1 then rpJoin := 2;
+      rpFr[rpCnt] := rpFrCur;           { REV G: its box }
+      if rpGlue = 1 then
+         if rpBk[rpCnt] = 1 then rpBk[rpCnt] := 0;    { REV G: the line after a title joins it }
+      if rpGlue > 0 then rpGlue := rpGlue - 1
+   end
+end;
+
+procedure RpGroup;
+{ REV E: the lines added until RpEnd are one block (kept on one part). }
+begin
+   rpJoin := 1
+end;
+
+procedure RpEnd;
+begin
+   rpJoin := 0
+end;
+
+procedure RpBreak;
+{ REV E: the next line starts a new part. }
+begin
+   rpNewPt := true
+end;
+
+procedure TiTags (var s : Str255);
+{ REV D: a source tag runs from a '~' to the next '~' (or to the end).   }
+{ Technical view: the '~' marks go, the tag stays.  Plain: all of it    }
+{ goes.                                                                  }
+var p, q, n : integer;
+    rest : Str255;
+    tl   : string[1];
+begin
+   tl := '~';
+   p := pos(tl, s);
+   while p > 0 do begin
+      n := length(s);
+      if p < n then rest := copy(s, p + 1, n - p) else rest := '';
+      if not ttTech then begin
+         q := pos(tl, rest);
+         if q = 0 then
+            rest := ''
+         else if q < length(rest) then
+            rest := copy(rest, q + 1, length(rest) - q)
+         else
+            rest := ''
+      end;
+      if p > 1 then s := concat(copy(s, 1, p - 1), rest) else s := rest;
+      p := pos(tl, s)
+   end
+end;
+
+procedure RpAdd {var s : Str255};
+{ Append a line; a long one is cut into window lines of 74 characters  }
+{ at most (a cut lands on a space when one is near).  REV E: a line    }
+{ with a '|' is cut by the room right of the value column: (winW - 14 }
+{ - pgCol) div 8 characters (8 px a character: capitals and digits),  }
+{ and its wrapped lines stay one block with it.                        }
+var out  : StatStr;
+    rest, cont : Str255;
+    n, cut, i, p, lim, lo, room, at : integer;
+    done, first : boolean;
+begin
+   rest := s;
+   TiTags(rest);                        { REV D: plain or technical }
+   if rpFrCur > 0 then                  { REV G: in a box a 6-space indent is 2 }
+      if length(rest) > 6 then
+         if copy(rest, 1, 6) = '      ' then
+            rest := copy(rest, 5, length(rest) - 4);
+   cont := '      ';
+   p := pos('|', rest);
+   room := (winW - 14 - pgCol) div 8;
+   if rpFrCur > 0 then room := room - 2;     { REV G: in a box: 8 px in, 8 px from its frame }
+   if room < 20 then room := 20;
+   if p > 0 then cont := '|';           { a column line goes on in its column }
+   done := false;
+   first := true;
+   while not done do begin
+      n := length(rest);
+      if p > 0 then begin
+         if first then lim := p + room else lim := 1 + room;
+         lo := lim - 30;
+         if first and (lo < p + 1) then lo := p + 1;
+         if lo < 2 then lo := 2
+      end
+      else begin
+         lim := rpWrap;
+         if rpFrCur > 0 then lim := lim - 2;  { REV G }
+         lo := 40
+      end;
+      if lim > 80 then lim := 80;       { a StatStr holds 80 }
+      cut := n;
+      if n > lim then begin
+         cut := lim;
+         i := lim;
+         while (i > lo) and (rest[i] <> ' ') do
+            i := i - 1;
+         if i > lo then cut := i
+      end;
+      out := copy(rest, 1, cut);
+      at := rpCnt;
+      RpOne(out);
+      if (not first) and (rpCnt > at) then rpBk[rpCnt] := 0;    { REV E: same block }
+      first := false;
+      if cut >= n then
+         done := true
+      else
+         rest := concat(cont, copy(rest, cut + 1, n - cut))
+   end
+end;
+
+procedure RpBlank;
+var row : StatStr;
+begin
+   row := '';
+   RpOne(row)
+end;
+
+procedure RpFrame {k : integer};
+{ REV G: the lines that follow are one box (plain view only; nothing in  }
+{ the technical view or on a page of fixed boxes).  k = 1: the next line }
+{ is its title (a rule under it; the line after it stays with it).  A    }
+{ blank line keeps it apart from the box or text above.                  }
+begin
+   if ttTech or pgBoxed then
+      exit(RpFrame);
+   rpFrCur := 0;
+   if rpCnt > 0 then begin
+      if length(rpLine[rpCnt]) > 0 then
+         RpBlank
+      else
+         rpFr[rpCnt] := 0                 { a blank line ends the box above }
+   end;
+   if rpFrN < maxFr then begin
+      rpFrN := rpFrN + 1;
+      rpFrCur := rpFrN;
+      frTi[rpFrN] := 0;
+      if k = 1 then begin
+         frTi[rpFrN] := rpCnt + 1;
+         rpGlue := 2
+      end
+   end
+end;
+
+procedure RpHead {var s : Str255};
+{ REV G: a box title: bold in the plain view, a plain line in the        }
+{ technical view (which stays as it was).                                }
+begin
+   if ttTech then RpAdd(s) else RpMark(mkHead, s)
+end;
+
+procedure RpGfx {kind : integer; a, b, c : longint; tx : integer; var s : Str255};
+{ REV B: a report line whose picture (TtlGfx) sits left of its text,    }
+{ which starts at x tx.  Keep s short: it is wrapped at 74 characters  }
+{ as if it started at x 10.  No room left: a plain line.                }
+var first : integer;
+begin
+   first := rpCnt + 1;
+   RpAdd(s);
+   if (gxN < maxGx) and (first <= rpCnt) then begin
+      gxN := gxN + 1;
+      gxK[gxN] := kind;
+      gxA[gxN] := a;
+      gxB[gxN] := b;
+      gxC[gxN] := c;
+      gxTx[gxN] := tx;
+      rpGx[first] := gxN
+   end
+end;
+
+procedure RpMark {k : integer; var s : Str255};
+{ REV D: a line with a mark (mk*) left of it. }
+var first : integer;
+begin
+   first := rpCnt + 1;
+   RpAdd(s);
+   if first <= rpCnt then rpMk[first] := k
+end;
+
+procedure RpBox {b, k : integer; var s : Str255};
+{ REV D: a line of box b (page S plain) with mark k.  REV F: N plain too. }
+var first, i : integer;
+begin
+   first := rpCnt + 1;
+   RpAdd(s);
+   if first <= rpCnt then begin
+      rpMk[first] := k;
+      for i := first to rpCnt do
+         rpBx[i] := b
+   end
+end;
+
+{------------------------------------------------------------------------}
+{ Numbers.                                                               }
+{------------------------------------------------------------------------}
+
+procedure TiNum {n : longint; var t : Str255};
+var tmp : string[1];
+    d   : integer;
+    neg : boolean;
+begin
+   neg := n < 0;
+   if neg then n := -n;
+   if n = 0 then
+      t := '0'
+   else begin
+      t := '';
+      while n > 0 do begin
+         d := n mod 10;
+         tmp := '0';
+         tmp[1] := chr(ord('0') + d);
+         t := concat(tmp, t);
+         n := n div 10
+      end
+   end;
+   if neg then t := concat('-', t)
+end;
+
+procedure TiNumC {n : longint; var t : Str255};
+{ With thousands commas: 1048576 -> 1,048,576. }
+var s   : Str255;
+    neg : boolean;
+    k, i : integer;
+begin
+   neg := n < 0;
+   if neg then n := -n;
+   TiNum(n, s);
+   t := '';
+   k := 0;
+   for i := length(s) downto 1 do begin
+      if (k > 0) and ((k mod 3) = 0) then
+         t := concat(',', t);
+      t := concat(copy(s, i, 1), t);
+      k := k + 1
+   end;
+   if neg then t := concat('-', t)
+end;
+
+procedure TiHex {n : longint; nd : integer; var t : Str255};
+{ nd hex digits with a dollar sign; n must not be negative. }
+var tmp : string[1];
+    d, i : integer;
+begin
+   t := '';
+   for i := 1 to nd do begin
+      d := n mod 16;
+      tmp := '0';
+      if d < 10 then
+         tmp[1] := chr(ord('0') + d)
+      else
+         tmp[1] := chr(ord('A') + d - 10);
+      t := concat(tmp, t);
+      n := n div 16
+   end;
+   t := concat('$', t)
+end;
+
+function TiU16 (v : integer) : longint;
+{ A 16-bit field as 0..65535. }
+var w : longint;
+begin
+   w := v;
+   if w < 0 then w := w + 65536;
+   TiU16 := w
+end;
+
+function TiByte (v : integer) : integer;
+{ A parameter memory byte (-128..127) as 0..255. }
+begin
+   if v < 0 then TiByte := v + 256 else TiByte := v
+end;
+
+procedure TiKB (bytes : longint; var t : Str255);
+{ Bytes as KB with commas. }
+begin
+   TiNumC(bytes div 1024, t);
+   t := concat(t, ' KB')
+end;
+
+procedure TiYesNo {b : boolean; var t : Str255};
+begin
+   if b then t := 'yes' else t := 'no'
+end;
+
+{------------------------------------------------------------------------}
+{ The calendar, for the clock line (the TwinClock arithmetic).           }
+{------------------------------------------------------------------------}
+
+function TiLeap (y : integer) : boolean;
+begin
+   TiLeap := ((y mod 4) = 0) and (((y mod 100) <> 0) or ((y mod 400) = 0))
+end;
+
+procedure TiMonLen {y, m : integer; var n : integer};
+{ REV E: TiDaysIn for TtlCat (a procedure: the interface lists it). }
+begin
+   n := 31;
+   if (m = 4) or (m = 6) or (m = 9) or (m = 11) then
+      n := 30
+   else if m = 2 then begin
+      if TiLeap(y) then n := 29 else n := 28
+   end
+end;
+
+function TiDaysIn (y, m : integer) : integer;
+var n : integer;
+begin
+   n := 31;
+   if (m = 4) or (m = 6) or (m = 9) or (m = 11) then
+      n := 30
+   else if m = 2 then begin
+      if TiLeap(y) then n := 29 else n := 28
+   end;
+   TiDaysIn := n
+end;
+
+function TiJan1 (y : integer) : integer;
+{ Weekday of January 1: 0 = Sunday. }
+var a, b, c : integer;
+begin
+   a := (y - 1) mod 4;
+   b := (y - 1) mod 100;
+   c := (y - 1) mod 400;
+   TiJan1 := (1 + 5 * a + 4 * b + 6 * c) mod 7
+end;
+
+procedure TiDayNm (wd : integer; var nm : Str255);
+begin
+   case wd of
+      0 : nm := 'Sunday';
+      1 : nm := 'Monday';
+      2 : nm := 'Tuesday';
+      3 : nm := 'Wednesday';
+      4 : nm := 'Thursday';
+      5 : nm := 'Friday';
+      6 : nm := 'Saturday';
+      otherwise nm := '?'
+   end
+end;
+
+procedure TiMonNm {m : integer; var nm : Str255};
+begin
+   case m of
+      1  : nm := 'January';
+      2  : nm := 'February';
+      3  : nm := 'March';
+      4  : nm := 'April';
+      5  : nm := 'May';
+      6  : nm := 'June';
+      7  : nm := 'July';
+      8  : nm := 'August';
+      9  : nm := 'September';
+      10 : nm := 'October';
+      11 : nm := 'November';
+      12 : nm := 'December';
+      otherwise nm := '?'
+   end
+end;
+
+procedure Ti2Dig {n : integer; var t : Str255};
+var tmp : string[2];
+begin
+   if n < 0 then n := 0;
+   n := n mod 100;
+   tmp := '00';
+   tmp[1] := chr(ord('0') + (n div 10));
+   tmp[2] := chr(ord('0') + (n mod 10));
+   t := tmp
+end;
+
+procedure TiClock {var t : Str255};
+{ What the Lisa's clock says (HwInt DateTime, as TwinClock reads it). }
+var da   : DateArray;
+    m, d, rest, span, wd : integer;
+    done : boolean;
+    s1, s2, s3, s4, s5, s6 : Str255;
+begin
+   DateTime(da);
+   if (da.year < 1981) or (da.day < 1) or (da.day > 366) then begin
+      TiNum(da.year, s1);
+      t := concat('not set (it reads the year ', s1, ')')
+   end
+   else begin
+      m := 1;
+      rest := da.day;
+      done := false;
+      while not done do begin
+         span := TiDaysIn(da.year, m);
+         if (rest > span) and (m < 12) then begin
+            rest := rest - span;
+            m := m + 1
+         end
+         else
+            done := true
+      end;
+      d := rest;
+      wd := (TiJan1(da.year) + da.day - 1) mod 7;
+      TiDayNm(wd, s1);
+      TiNum(d, s2);
+      TiMonNm(m, s3);
+      TiNum(da.year, s4);
+      TiNum(da.hour, s5);
+      Ti2Dig(da.minute, s6);
+      t := concat(s1, ' ', s2, ' ', s3, ' ', s4, ', ', s5, ':', s6, ':');
+      Ti2Dig(da.second, s6);
+      t := concat(t, s6)
+   end
+end;
+
+{------------------------------------------------------------------------}
+{ Names for numbers the OS gives.                                        }
+{------------------------------------------------------------------------}
+
+procedure TiIoNm (io : longint; var t : Str255);
+{ MACH_INFO io_board, by SOURCE-CD and SOURCE-STARTUP (iob_ constants). }
+begin
+   if io = 0 then
+      t := 'Lisa 1 I/O board (Twiggy drives)'
+   else if io = 1 then
+      t := 'Lisa 2/10 I/O board (built-in hard disk)'
+   else if io = 2 then
+      t := 'Lisa 2/5 style I/O board (a Sony drive)'
+   else if io = 3 then
+      t := 'Lisa 2 I/O board, no built-in hard disk'
+   else
+      t := 'an I/O board the OS source does not name'
+end;
+
+procedure TiKind (k : integer; var t : Str255);
+{ ord(devtype): diskdev, pascalbd, seqdev, bitbkt, non_io. }
+begin
+   case k of
+      0 : t := 'disk';
+      1 : t := 'Pascal block device';
+      2 : t := 'character device';
+      3 : t := 'bit bucket';
+      4 : t := 'no I/O';
+      otherwise t := 'kind ?'
+   end
+end;
+
+procedure TiSlotNm (s : integer; var t : Str255);
+{ Slot numbers of a device position (SysCall cd_ constants). }
+var n : Str255;
+begin
+   if (s >= 1) and (s <= 3) then begin
+      TiNum(s, n);
+      t := concat('slot ', n)
+   end
+   else if s = 10 then t := 'serial chip'
+   else if s = 11 then t := 'parallel port'
+   else if s = 12 then t := 'built-in disk'
+   else if s = 13 then t := 'Sony port'
+   else if s = 14 then t := 'Twiggy port'
+   else if s = 15 then t := 'console'
+   else begin
+      TiNum(s, n);
+      t := concat('position ', n)
+   end
+end;
+
+procedure TiDrvNm (id : longint; var t : Str255);
+{ Driver ids named in the OS source (SOURCE-PMEM GetNxtConfig and the  }
+{ serial driver id 32 of LIBWM-EVENTS); others are shown as numbers.   }
+begin
+   if id = 32 then t := ' (serial)'
+   else if id = 35 then t := ' (hard disk)'
+   else if id = 36 then t := ' (Sony)'
+   else if id = 40 then t := ' (console)'
+   else t := ''
+end;
+
+{------------------------------------------------------------------------}
+{ The scan: every device GetNxtConfig gives, and LOOKUP of each.         }
+{------------------------------------------------------------------------}
+
+procedure TiLook (var dv : TDvRec);
+var path : pathname;
+    fi   : fs_info;
+    ec, i : integer;
+begin
+   path := concat('-', dv.dName);
+   LOOKUP(ec, path, fi);
+   dv.dLkEc := ec;
+   dv.dKind := -1;
+   dv.dMount := false;
+   dv.dBlkStr := false;
+   dv.dRemov := false;
+   dv.dEject := false;
+   dv.dVol := '';
+   dv.dVSize := 0;
+   dv.dFree := 0;
+   dv.dFiles := 0;
+   dv.dDataSz := 0;
+   dv.dFsVer := 0;
+   dv.dOpen := 0;
+   dv.dDesk := '';                      { REV E: TtlCat reads it }
+   dv.dCatEc := -1;
+   if ec <= 0 then begin
+      dv.dKind := ord(fi.devt);
+      dv.dMount := fi.mounted;
+      dv.dBlkStr := fi.blockstructured;
+      dv.dRemov := fi.removable;
+      dv.dEject := fi.ejectable;
+      dv.dVSize := fi.vol_size;
+      if fi.mounted then begin
+         dv.dVol := fi.volname;
+         for i := 1 to length(dv.dVol) do     { REV D: no column or tag marks in a name }
+            if (dv.dVol[i] = '|') or (dv.dVol[i] = '~') then dv.dVol[i] := '-';
+         dv.dFree := fi.freecount;
+         { 1.0: freecount is the MDDF's count of free pages.  The OS also     }
+         { lowers it by NODE_BLKS when it adds a page to a directory (OS      }
+         { source-fsdir AllocNode: freecount - NODE_BLKS, fs_overhead +       }
+         { NODE_BLKS), so on a full volume it can go below 0: the 2/10's boot }
+         { disk showed "-3 KB free" and "100% used".  Never below 0.          }
+         if dv.dFree < 0 then dv.dFree := 0;
+         dv.dFiles := fi.filecount;
+         dv.dDataSz := fi.datasize;
+         dv.dFsVer := fi.fsversion;
+         dv.dOpen := fi.opencount
+      end
+   end
+end;
+
+procedure TiScan;
+var pm    : pMemRec;
+    cfg   : ConfigDev;
+    nxt   : longint;
+    ec    : integer;
+    guard : integer;
+    p     : integer;
+    pcInf : procinfoRec;
+    schEc : integer;
+begin
+   tiDvN := 0;
+   tiDvAll := 0;
+   tiDvEc := 0;
+   Read_PMem(tiPmEc, pm);
+   nxt := 0;
+   GetNxtConfig(ec, nxt, pm, cfg);
+   guard := 0;
+   while (ec <= 0) and (guard < 40) do begin
+      guard := guard + 1;
+      tiDvAll := tiDvAll + 1;
+      if tiDvN < maxDev then begin
+         tiDvN := tiDvN + 1;
+         p := tiDvN;
+         tiDv[p].dName := cfg.DevName;
+         tiDv[p].dSlot := cfg.pos.slot;
+         tiDv[p].dChan := cfg.pos.chan;
+         tiDv[p].dDev := cfg.pos.dev;
+         tiDv[p].dDrvId := cfg.DriverID;
+         TiLook(tiDv[p])
+      end;
+      GetNxtConfig(ec, nxt, pm, cfg)
+   end;
+   tiDvEc := ec;
+
+   OSBOOTVOL(tiBootEc, tiBoot);
+   if tiBootEc > 0 then tiBoot := '';
+
+   Sched_Class(schEc, false);
+   Info_Process(tiPathEc, My_ID, pcInf);
+   Sched_Class(schEc, true);
+   if tiPathEc = 0 then
+      tiOwnPath := pcInf.progpathname
+   else
+      tiOwnPath := '';
+   TiDskAll                             { REV E: desktop names }
+end;
+
+function TiFind (var nm : e_name) : integer;
+{ Index in tiDv of the device with this name; 0 = none. }
+var i, found : integer;
+begin
+   found := 0;
+   for i := 1 to tiDvN do
+      if found = 0 then
+         if tiDv[i].dName = nm then
+            found := i;
+   TiFind := found
+end;
+
+procedure TiVolLn (i : integer; var t : Str255);
+{ Size, free space and files of the mounted volume of device i. }
+var tot, fre : longint;
+    s1, s2, s3, s4 : Str255;
+begin
+   tot := tiDv[i].dVSize;
+   tot := tot * tiDv[i].dDataSz;
+   fre := tiDv[i].dFree;
+   fre := fre * tiDv[i].dDataSz;
+   TiKB(tot, s1);
+   TiKB(fre, s2);
+   TiNumC(tiDv[i].dFiles, s3);
+   TiNum(tiDv[i].dFsVer, s4);
+   t := concat(s1, ', ', s2, ' free, ', s3, ' files, file system ', s4)
+end;
+
+procedure TiFile (var leaf : Str255; var t : Str255);
+{ LOOKUP of a file on the boot volume: its size and the version fields  }
+{ of its file information (build_info), as the file carries them.      }
+var path : pathname;
+    fi   : fs_info;
+    ec   : integer;
+    s1, s2, s3, s4, s5 : Str255;
+begin
+   if length(tiBoot) = 0 then begin
+      t := concat(leaf, ': no boot device name, not looked up');
+      exit(TiFile)
+   end;
+   path := concat('-', tiBoot, '-', leaf);
+   LOOKUP(ec, path, fi);
+   if ec > 0 then begin
+      TiNum(ec, s1);
+      t := concat(leaf, ':|LOOKUP error ', s1)
+   end
+   else begin
+      TiNumC(fi.size, s1);
+      TiNum(fi.build_info.release_number, s2);
+      TiNum(fi.build_info.build_number, s3);
+      TiNum(fi.build_info.compatibility_level, s4);
+      TiNum(fi.build_info.revision_level, s5);
+      t := concat(leaf, ':|', s1, ' bytes~, version fields ', s2, '.', s3, '.', s4,
+                  '.', s5)
+   end
+end;
+
+{$S TTLSum}
+
+{------------------------------------------------------------------------}
+{ REV D: helpers for page S and the slot cards (segment TTLSum).         }
+{------------------------------------------------------------------------}
+
+procedure TiIoSh (io : longint; var t : Str255);
+{ MACH_INFO io_board in a few words, for the Machine box. }
+var s1 : Str255;
+begin
+   if io = 0 then t := 'Lisa 1, Twiggy drives'
+   else if io = 1 then t := 'Lisa 2/10, built-in disk'
+   else if io = 2 then t := 'Lisa 2/5 style, Sony'
+   else if io = 3 then t := 'Lisa 2, no built-in disk'
+   else begin
+      TiNum(io, s1);
+      t := concat('I/O board ', s1, ', not named')
+   end
+end;
+
+procedure TiCard {id : longint; var t : Str255};
+{ REV G: CARDS_EQUIPPED reads each card's own ROM (OS SOURCE-CD) and    }
+{ GET_ID_FIELD returns only the low 12 bits (source-STARASM3: AND $FFF). }
+{ The boot ROM's copy at $298-$29D keeps the flags (RM248.E: bit 15     }
+{ bootable, 14 status routine, 13 icons, 12 test card; $FFFF invalid), }
+{ a tool never sees them.  Names from Apple's "I/O slot cards" sheet  }
+{ (28 Jul 1984): 1 AppleNet, 2 2-Port (Tim: Apple Parallel 2-Port), 3   }
+{ ProFile, 4 4-Port, 5 Priam (9001/9002 test cards read 1/2 here); 27  }
+{ ($1B) Sun Remarketing SCSI (LisaList2, sigma7, 2025).  Others: "card  }
+{ ID n (no name known)".                                                }
+{ REV F: ID 2 is the Apple Parallel 2-Port card (Tim's words, 18 Nov). }
+{ REV E: ID 2 = the 2-Port card and ID 5 = the Priam card, as Apple's   }
+{ Office System names them (APIN-OFFICE Port2ID = 2, PriamID = 5; the   }
+{ Desktop Manager gives slot disks of card 5 the Priam icon).           }
+{ A slot card by its ID, named ONLY from the boot ROM source (RM248.E    }
+{ equates APPLENET $8001 / APPLQUAL $9FFF and TSTCRD $1000 / TSTQUAL    }
+{ $1800; RM248.B SEARCH masks the ID with the qualifier, then compares). }
+{ Bits 13 and 14 (icons, status routine) do not change the name.  Every }
+{ other ID: "card ID $xxxx (not in the tool's list)", never a guess.    }
+var s1, s2, nm : Str255;
+begin
+   if id < 0 then id := id + 65536;
+   id := id mod 4096;                   { REV G: the OS gives bits 11..0 (the I.D.) }
+   TiHex(id, 4, s1);
+   s2 := 'Apple I/O slot cards, 28 Jul 1984';     { REV G: Apple's table }
+   if id = 0 then nm := ''
+   else if id = 1 then nm := 'AppleNet card'
+   else if id = 2 then nm := 'Apple Parallel 2-Port card'    { Tim's name }
+   else if id = 3 then nm := 'ProFile card'
+   else if id = 4 then nm := '4-Port card'
+   else if id = 5 then nm := 'Priam card'
+   else if id = 27 then begin           { $1B: not Apple's }
+      nm := 'Sun Remarketing SCSI card';
+      s2 := 'LisaList2, sigma7, 2025'
+   end
+   else nm := '?';
+   if id = 0 then
+      t := 'empty'
+   else if nm = '?' then begin          { no name without a source }
+      TiNum(id, s2);
+      t := concat('card ID ', s2, ' (no name known)~  (ID ', s1, ')~')
+   end
+   else
+      t := concat(nm, '~  (ID ', s1, '; ', s2, ')~')
+end;
+
+procedure TiAtt1 (i : integer; var t : Str255);
+{ REV E: device i in the desktop's words (APDM-ENTRY SetUserDev: "disk  }
+{ attached to slot n, connector c"): "hard disk on port 1" (Tim's word).        }
+var s1 : Str255;
+begin
+   if tiDv[i].dDrvId = 35 then t := 'hard disk'
+   else if tiDv[i].dKind = 0 then t := 'disk'
+   else if tiDv[i].dKind = 2 then t := 'character device'
+   else t := 'device';
+   TiNum(tiDv[i].dChan, s1);
+   t := concat(t, ' on port ', s1)
+end;
+
+procedure TiAtt (slot : integer; all : boolean; var t : Str255);
+{ What the OS lists on a slot (GetNxtConfig position slot n), e.g.      }
+{ "hard disk on port 1".  all = FALSE: the first only, then ",    }
+{ 1.0: all hard disks: "hard disks on ports 1 and 2".                   }
+{ and more".  Driver 35 is the hard disk driver (SOURCE-PMEM).  REV E: }
+{ the card's own entry (kind no I/O: #2 = slot 2 channel 0 on the 2/10) }
+{ is left out.                                                          }
+var i, n, k : integer;
+    hd : boolean;
+    s1, ps : Str255;
+begin
+   t := '';
+   n := 0;
+   for i := 1 to tiDvN do
+      if (tiDv[i].dSlot = slot) and (tiDv[i].dKind <> 4) then begin
+         n := n + 1;
+         if (n = 1) or all then begin
+            TiAtt1(i, s1);
+            if n = 1 then
+               t := s1
+            else if length(t) < 180 then
+               t := concat(t, ', ', s1)
+         end
+         else if n = 2 then
+            t := concat(t, ', and more')
+      end;
+   { 1.0: two (or more) hard disks on one card: "hard disks on ports 1 and  }
+   { 2" (Tim's 2/10 with a ProFile on each connector, 18 Nov 22:45).        }
+   if (not all) and (n >= 2) then begin
+      hd := true;
+      k := 0;
+      ps := '';
+      for i := 1 to tiDvN do
+         if (tiDv[i].dSlot = slot) and (tiDv[i].dKind <> 4) then begin
+            k := k + 1;
+            if tiDv[i].dDrvId <> 35 then hd := false;
+            TiNum(tiDv[i].dChan, s1);
+            if k = 1 then ps := s1
+            else if k = n then ps := concat(ps, ' and ', s1)
+            else ps := concat(ps, ', ', s1)
+         end;
+      if hd then t := concat('hard disks on ports ', ps)
+   end
+end;
+
+procedure TiClkSh {var ok : boolean; var d, tm : Str255};
+{ The Lisa's clock in short: d = "17 Nov 1987", tm = "14:04:21".  Not   }
+{ set (year before 1981): ok = FALSE, tm = the year it reads.            }
+var da   : DateArray;
+    m, rest, span : integer;
+    done : boolean;
+    s1, s2, s3 : Str255;
+begin
+   DateTime(da);
+   ok := (da.year >= 1981) and (da.day >= 1) and (da.day <= 366);
+   if not ok then begin
+      TiNum(da.year, tm);
+      d := 'not set';
+      exit(TiClkSh)
+   end;
+   m := 1;
+   rest := da.day;
+   done := false;
+   while not done do begin
+      span := TiDaysIn(da.year, m);
+      if (rest > span) and (m < 12) then begin
+         rest := rest - span;
+         m := m + 1
+      end
+      else
+         done := true
+   end;
+   TiNum(rest, s1);
+   TiMonNm(m, s2);
+   if length(s2) > 3 then s2 := copy(s2, 1, 3);
+   TiNum(da.year, s3);
+   d := concat(s1, ' ', s2, ' ', s3);
+   TiNum(da.hour, s1);
+   Ti2Dig(da.minute, s2);
+   Ti2Dig(da.second, s3);
+   tm := concat(s1, ':', s2, ':', s3)
+end;
+
+function TiFreeK (i : integer) : longint;
+{ Free KB on the volume of device i. }
+var f : longint;
+begin
+   f := tiDv[i].dFree;
+   f := f * tiDv[i].dDataSz;
+   TiFreeK := f div 1024
+end;
+
+function TiFull (i : integer) : boolean;
+{ The volume of device i is mounted and more than 95 percent used. }
+var tk, fk : longint;
+begin
+   tk := tiDv[i].dVSize;
+   tk := tk * tiDv[i].dDataSz;
+   tk := tk div 1024;
+   fk := TiFreeK(i);
+   TiFull := tiDv[i].dMount and (tk > 0) and ((tk - fk) * 100 > tk * 95)
+end;
+
+procedure TiVolBx (i : integer; var t : Str255);
+{ One volume in the Disks box: '"name"|#12: 652 KB free', or           }
+{ '... only 370 KB free' when over 95 percent full.  Long names cut.    }
+{ REV E: the desktop name when the catalog was read ('ProFile|#12: ...', }
+{ up to 16 characters, longer ones cut); else (every real Lisa: the     }
+{ desktop holds its catalogs privately) where the disk is, in short,   }
+{ and its volume name: 'Slot 2 disk|"AOS 3.0": 2,136 KB free'.          }
+var nm, s1, s2 : Str255;
+begin
+   TiNumC(TiFreeK(i), s1);
+   { REV E: no 'only' here (room): the triangle marks a volume over 95 percent }
+   if length(tiDv[i].dDesk) > 0 then begin
+      nm := tiDv[i].dDesk;
+      if length(nm) > 12 then nm := concat(copy(nm, 1, 10), '..');
+      t := concat(nm, '|', tiDv[i].dName, ': ', s1, ' KB free')
+   end
+   else begin
+      nm := tiDv[i].dVol;
+      if length(nm) > 10 then nm := concat(copy(nm, 1, 8), '..');
+      TiWhere(i, s2);                   { Slot 2, port 1, Floppy ... }
+      if tiDv[i].dSlot = 12 then s2 := 'Built-in disk';    { short: room for 4-digit sizes }
+      t := concat(s2, '|"', nm, '": ', s1, ' KB free')    { sizes on page V }
+   end
+end;
+
+procedure TiDvSlot (slot : integer);
+{ REV E: under a card on page D, one line per device the OS lists on   }
+{ that slot (its own no-I/O entry left out), in the desktop's words:   }
+{ '|#2#1  hard disk on connector 1, "External ProFile"'.               }
+var i : integer;
+    t, s1 : Str255;
+begin
+   for i := 1 to tiDvN do
+      if (tiDv[i].dSlot = slot) and (tiDv[i].dKind <> 4) then begin
+         TiAtt1(i, s1);
+         if ttTech then
+            t := concat('|', tiDv[i].dName, '  ', s1)
+         else if tiDv[i].dMount and (tiDv[i].dKind = 0) and (length(tiDv[i].dDesk) = 0) then
+            t := concat('|', s1, ', "', tiDv[i].dVol, '"')
+         else
+            t := concat('|', s1);
+         if length(tiDv[i].dDesk) > 0 then
+            t := concat(t, ', "', tiDv[i].dDesk, '"');
+         RpAdd(t)
+      end
+end;
+
+procedure TiDvCards;
+{ Page D (and S technical): each slot, its card by name, what is on it. }
+var slots : slot_array;
+    ec, i : integer;
+    t, s1, s2, s3 : Str255;
+begin
+   RpBlank;
+   CARDS_EQUIPPED(ec, slots);
+   if ec > 0 then begin
+      TiNum(ec, s1);
+      t := concat('Slot cards:  CARDS_EQUIPPED error ', s1);
+      RpAdd(t);
+      exit(TiDvCards)
+   end;
+   RpFrame(1);                          { REV G: a box (plain view) }
+   RpGroup;                             { REV E: the cards stay on one part }
+   t := 'Slot cards~  (CARDS_EQUIPPED)~:';
+   RpHead(t);
+   for i := 1 to 3 do begin
+      TiNum(i, s1);
+      TiCard(slots[i], s2);
+      t := concat('Slot ', s1, '|', s2);
+      if slots[i] <> 0 then begin
+         RpMark(mkCard, t);
+         TiDvSlot(i)                    { REV E: each device on its own line }
+      end
+      else
+         RpMark(mkEmpty, t)
+   end;
+   RpEnd
+end;
+
+{------------------------------------------------------------------------}
+{ S: the summary.  REV D: plain = four boxes (PgSumB), technical = the  }
+{ REV C list with the OS call beside each value (PgSumT).               }
+{------------------------------------------------------------------------}
+
+procedure PgSumT;
+var mInf   : minfo;
+    slots  : slot_array;
+    ec, i, b, nMnt : integer;
+    okC    : boolean;
+    t, s1, s2, s3 : Str255;
+begin
+   pgCol := 170;
+   MACH_INFO(ec, mInf);
+   if ec > 0 then begin
+      TiNum(ec, s1);
+      t := concat('Machine:|MACH_INFO error ', s1)
+   end
+   else begin
+      TiIoNm(mInf.io_board, s1);
+      TiNum(mInf.io_board, s2);
+      t := concat('Machine:|', s1, '~  (MACH_INFO ', s2, ')')
+   end;
+   RpAdd(t);
+   if ec <= 0 then begin
+      TiKB(mInf.memsize, s1);
+      t := concat(s1, ' of 2 MB~  (MACH_INFO)');
+      RpGfx(gkMem, mInf.memsize, 0, 0, 245, t)
+   end
+   else begin
+      t := 'Memory:|not known (MACH_INFO failed)';
+      RpAdd(t)
+   end;
+
+   TiClkSh(okC, s2, s3);
+   TiClock(s1);
+   t := concat('Clock:|', s1, '~  (HwInt DateTime)');
+   if okC then RpMark(mkOk, t) else RpMark(mkWarn, t);
+
+   b := TiFind(tiBoot);
+   if tiBootEc > 0 then begin
+      TiNum(tiBootEc, s1);
+      t := concat('Started from:|OSBOOTVOL error ', s1)
+   end
+   else if b = 0 then
+      t := concat('Started from:|device ', tiBoot, '~  (OSBOOTVOL)')
+   else if length(tiDv[b].dDesk) > 0 then             { REV E }
+      t := concat('Started from:|', tiDv[b].dDesk, ', device ', tiBoot, ', volume "',
+                  tiDv[b].dVol, '"~  (OSBOOTVOL, catalog)')
+   else
+      t := concat('Started from:|device ', tiBoot, ', volume "', tiDv[b].dVol,
+                  '"~  (OSBOOTVOL)');
+   RpAdd(t);
+   if b > 0 then
+      if tiDv[b].dMount then begin
+         TiVolLn(b, s1);
+         t := concat('Boot volume:|', s1);
+         if TiFull(b) then begin
+            RpMark(mkWarn, t);
+            TiNumC(TiFreeK(b), s1);
+            if TiFreeK(b) <= 0 then t := '|full: no space left'      { 1.0 }
+            else t := concat('|nearly full: only ', s1, ' KB free');
+            RpAdd(t)
+         end
+         else
+            RpMark(mkOk, t)
+      end;
+
+   CARDS_EQUIPPED(ec, slots);
+   if ec > 0 then begin
+      TiNum(ec, s1);
+      t := concat('Slots:|CARDS_EQUIPPED error ', s1);
+      RpAdd(t)
+   end
+   else begin
+      RpGroup;                          { REV E: picture + cards on one part }
+      t := 'Slots~  (CARDS_EQUIPPED)~:';
+      RpGfx(gkSlots, slots[1], slots[2], slots[3], 10, t);
+      t := '';
+      RpAdd(t);
+      for i := 1 to 3 do
+         if slots[i] <> 0 then begin
+            TiNum(i, s1);
+            TiCard(slots[i], s2);
+            TiAtt(i, false, s3);
+            t := concat('Slot ', s1, ':|', s2);
+            if length(s3) > 0 then t := concat(t, ':  ', s3);
+            RpMark(mkCard, t)
+         end;
+      RpEnd
+   end;
+
+   nMnt := 0;
+   for i := 1 to tiDvN do
+      if tiDv[i].dMount then nMnt := nMnt + 1;
+   TiNum(nMnt, s1);
+   TiNum(tiDvN, s2);
+   { REV E: "Volumes mounted" (pages V, C) and "Keyboard" (page P) left out: one part }
+
+   if length(tiOwnPath) > 0 then
+      t := concat('This tool:|', tiOwnPath)
+   else
+      t := 'This tool:|Info_Process gave no path';
+   RpAdd(t);
+
+   s1 := 'SYSTEM.OS';
+   TiFile(s1, t);
+   RpAdd(t);
+   s1 := 'shell.Office System';
+   TiFile(s1, t);
+   RpAdd(t);
+
+   { REV E: the notes on page R and N left out here: the page fits one part }
+end;
+
+procedure PgSumB;
+{ Plain page S: four boxes (MAIN draws them; BxL/BxR/BxRw/BxCol there). }
+{ Box 1 Machine, 2 Disks, 3 Slots & devices, 4 Clock & network; each a  }
+{ bold heading and at most bxRows lines.                                 }
+var mInf   : minfo;
+    slots  : slot_array;
+    ec, i, b, n, rows, first : integer;
+    okC    : boolean;
+    t, s1, s2 : Str255;
+begin
+   pgBoxed := true;
+
+   t := 'Machine';
+   RpBox(1, mkHead, t);
+   MACH_INFO(ec, mInf);
+   if ec > 0 then begin
+      TiNum(ec, s1);
+      t := concat('Model|not known (error ', s1, ')');
+      RpBox(1, mkNone, t)
+   end
+   else begin
+      TiIoSh(mInf.io_board, s1);
+      t := concat('Model|', s1);
+      RpBox(1, mkNone, t);
+      TiKB(mInf.memsize, t);
+      first := rpCnt + 1;
+      RpGfx(gkMem, mInf.memsize, 0, 0, 245, t);
+      if first <= rpCnt then rpBx[first] := 1
+   end;
+   TiHex(TiU16(Keyboard), 2, s1);
+   t := concat('Keyboard|ID ', s1);
+   RpBox(1, mkNone, t);
+   b := TiFind(tiBoot);
+   if tiBootEc > 0 then
+      t := 'Start-up|not known'
+   else if b = 0 then
+      t := concat('Start-up|', tiBoot)
+   else if length(tiDv[b].dDesk) > 0 then begin       { REV E: desktop name }
+      s1 := tiDv[b].dDesk;
+      if length(s1) > 16 then s1 := concat(copy(s1, 1, 14), '..');
+      t := concat('Start-up|', s1, ', ', tiBoot)
+   end
+   else begin
+      TiWhere(b, s1);                   { REV E: the place, not #12 }
+      t := concat('Start-up|', s1)
+   end;
+   RpBox(1, mkNone, t);
+   t := 'ROM, serial|not given: page R';
+   RpBox(1, mkNone, t);
+
+   t := 'Disks';
+   RpBox(2, mkHead, t);
+   n := 0;
+   for i := 1 to tiDvN do
+      if (tiDv[i].dKind = 0) and tiDv[i].dMount then begin
+         n := n + 1;
+         if n <= bxRows - 1 then begin
+            TiVolBx(i, t);
+            if TiFull(i) then RpBox(2, mkWarn, t) else RpBox(2, mkOk, t)
+         end
+      end;
+   if n = 0 then begin
+      t := 'No volume is mounted.';
+      RpBox(2, mkNone, t)
+   end
+   else if n > bxRows - 1 then begin
+      TiNum(n - bxRows + 1, s1);
+      t := concat('and ', s1, ' more: page V');
+      RpBox(2, mkNone, t)
+   end;
+
+   t := 'Slots & devices';
+   RpBox(3, mkHead, t);
+   CARDS_EQUIPPED(ec, slots);
+   rows := 0;
+   if ec > 0 then begin
+      TiNum(ec, s1);
+      t := concat('Slots|not known (error ', s1, ')');
+      RpBox(3, mkNone, t);
+      rows := 1
+   end
+   else
+      for i := 1 to 3 do begin
+         TiNum(i, s1);
+         TiCard(slots[i], s2);
+         t := concat('Slot ', s1, '|', s2);
+         if slots[i] = 0 then RpBox(3, mkEmpty, t) else RpBox(3, mkCard, t);
+         rows := rows + 1;
+         if slots[i] <> 0 then begin
+            TiAtt(i, false, s2);
+            if (length(s2) > 0) and (rows + (3 - i) + 2 <= bxRows) then begin
+               t := concat('|', s2);
+               RpBox(3, mkNone, t);
+               rows := rows + 1
+            end
+         end
+      end;
+   TiNum(tiDvN, s1);
+   t := concat('Devices|', s1, ' listed by the OS: page D');
+   RpBox(3, mkNone, t);
+
+   t := 'Clock & network';
+   RpBox(4, mkHead, t);
+   TiClkSh(okC, s1, s2);
+   if okC then begin
+      t := concat('Clock|', s1);
+      RpBox(4, mkOk, t);
+      t := concat('|', s2)
+   end
+   else begin
+      t := 'Clock|not set';
+      RpBox(4, mkWarn, t);
+      t := concat('|it reads ', s2)
+   end;
+   RpBox(4, mkNone, t);
+   t := '|years 1980-1995 only';           { REV G: LibHW-DOC, the clock chip }
+   RpBox(4, mkNone, t);
+   t := 'Network|N for the network page';
+   RpBox(4, mkNone, t)
+end;
+
+procedure PgSum;
+begin
+   RpClear;
+   rpTitle := 'Summary';
+   TiScan;
+   if ttTech then PgSumT else PgSumB
+end;
+
+{$S TTLInfo}
+
+{------------------------------------------------------------------------}
+{ V: the volumes.                                                        }
+{------------------------------------------------------------------------}
+
+procedure TiWhere {i : integer; var t : Str255};
+{ REV E: where device i is connected, in words anyone understands (Tim, }
+{ 18 Nov: the plain view names a disk by where it is, not by #12; the   }
+{ volume names cannot tell disks apart: on his 2/10 all are "AOS 3.0"). }
+{ The desktop's own words where they fit (APDM-ENTRY SetUserDev,        }
+{ phrases 398-424): Built-in hard disk, Parallel port, Upper/Lower      }
+{ Twiggy, a slot and its port; the Sony drive is called Floppy.         }
+var s1, s2 : Str255;
+    sl, ch : integer;
+begin
+   sl := tiDv[i].dSlot;
+   ch := tiDv[i].dChan;
+   TiNum(sl, s1);
+   TiNum(ch, s2);
+   if (sl >= 1) and (sl <= 3) then begin
+      t := concat('Slot ', s1);
+      if ch <> 0 then t := concat(t, ', port ', s2)
+   end
+   else if sl = 10 then begin
+      t := 'Serial chip';
+      if ch <> 0 then t := concat(t, ', channel ', s2)
+   end
+   else if sl = 11 then t := 'Parallel port'
+   else if sl = 12 then t := 'Built-in hard disk'
+   else if sl = 13 then t := 'Floppy'
+   else if sl = 14 then begin
+      if ch = 1 then t := 'Upper Twiggy' else t := 'Lower Twiggy'
+   end
+   else if sl = 15 then begin
+      t := 'Console';
+      if ch <> 0 then t := concat(t, ', channel ', s2)
+   end
+   else t := concat('Position ', s1)
+end;
+
+procedure PgVols;
+{ REV E: each volume under its desktop name (read from the volume's     }
+{ desktop catalog), with its volume name and where it is in the         }
+{ desktop's words; a volume's lines are one block.                      }
+var i, nDisk, nMnt, nDsk, cEc, sl : integer;
+    tot, fre, used, pct : longint;
+    slots : slot_array;
+    t, s1, s2, s3, s4 : Str255;
+begin
+   RpClear;
+   rpTitle := 'Volumes';
+   TiScan;
+   nDisk := 0;
+   nMnt := 0;
+   nDsk := 0;
+   for i := 1 to tiDvN do
+      if tiDv[i].dKind = 0 then begin
+         nDisk := nDisk + 1;
+         if tiDv[i].dMount then nMnt := nMnt + 1;
+         if length(tiDv[i].dDesk) > 0 then nDsk := nDsk + 1
+      end;
+   TiNum(nDisk, s1);
+   TiNum(nMnt, s2);
+   t := concat(s1, ' disk devices, ', s2,
+               ' with a volume mounted~  (GetNxtConfig + LOOKUP)');
+   pgCol := 180;                        { REV E: room for a desktop name }
+   if ttTech then RpAdd(t);             { REV G: plain: the title of the note box }
+   CARDS_EQUIPPED(cEc, slots);
+   for i := 1 to tiDvN do
+      if tiDv[i].dKind = 0 then begin
+         TiWhere(i, s3);                { REV E: the place first, in plain words }
+         if tiDv[i].dMount then begin
+            s2 := tiDv[i].dVol;
+            if length(s2) > 20 then s2 := concat(copy(s2, 1, 18), '..');
+            t := concat(s3, '|"', s2, '"');
+            if tiDv[i].dName = tiBoot then t := concat(t, ', the start-up disk');
+            sl := tiDv[i].dSlot;
+            if (cEc <= 0) and (sl >= 1) and (sl <= 3) then begin
+               TiCard(slots[sl], s4);
+               t := concat(t, ', ', s4)
+            end;
+            if length(tiDv[i].dDesk) > 0 then
+               t := concat(t, ', on the desktop "', tiDv[i].dDesk, '"');
+            TiNum(tiDv[i].dCatEc, s1);
+            t := concat(t, '~  (', tiDv[i].dName, '; LOOKUP; catalog ', s1, ')~');
+            RpFrame(1);                 { REV G: a box per disk device }
+            RpGroup;                    { the volume's lines stay together }
+            if TiFull(i) then RpMark(mkWarn, t) else RpMark(mkOk, t);
+            { REV B: a used/free bar and the percentage used }
+            tot := tiDv[i].dVSize;
+            tot := tot * tiDv[i].dDataSz;
+            fre := tiDv[i].dFree;
+            fre := fre * tiDv[i].dDataSz;
+            used := tot - fre;
+            if used < 0 then used := 0;
+            pct := 0;
+            if tot > 1000000 then
+               pct := used div (tot div 100)
+            else if tot > 0 then
+               pct := (used * 100) div tot;
+            TiNum(pct, s4);
+            TiKB(tot, s1);
+            TiKB(fre, s2);
+            TiNumC(tiDv[i].dFiles, s3);
+            t := concat(s4, '% used:  ', s1, ', ', s2, ' free, ', s3, ' files');
+            TiYesNo(tiDv[i].dRemov, s2);
+            t := concat(t, '~, removable ', s2);
+            TiNum(tiDv[i].dOpen, s2);
+            t := concat(t, ', open ', s2);
+            RpGfx(gkVol, used, tot, 0, 180, t);
+            if TiFull(i) then begin             { REV D: over 95 percent }
+               TiNumC(TiFreeK(i), s2);
+               if TiFreeK(i) <= 0 then t := '|Full: no space left.'   { 1.0 }
+               else t := concat('|Nearly full: only ', s2, ' KB free.');
+               RpAdd(t)
+            end;
+            RpEnd
+         end
+         else begin
+            if tiDv[i].dRemov then t := concat(s3, '|no disk in it')
+            else t := concat(s3, '|no volume mounted');
+            TiNum(tiDv[i].dLkEc, s1);
+            t := concat(t, '~  (', tiDv[i].dName, '; LOOKUP ', s1, ')~');
+            RpFrame(1);                 { REV G }
+            RpAdd(t)
+         end
+      end;
+   if nDisk = 0 then begin
+      t := 'No disk device answered LOOKUP.';
+      RpAdd(t)
+   end;
+   RpBlank;
+   RpFrame(1);                          { REV G: the note box, the count its title }
+   RpGroup;
+   if not ttTech then begin
+      TiNum(nDisk, s1);
+      TiNum(nMnt, s2);
+      t := concat(s1, ' disk devices, ', s2, ' with a volume mounted');
+      RpHead(t)
+   end;
+   if nDsk > 0 then begin
+      t := 'Left: the name on the desktop, read from the disk''s desktop catalog';
+      RpAdd(t);
+      t := '(never written).  Volume: the name the disk was initialized with.';
+      RpAdd(t)
+   end
+   else begin
+      t := 'These are volume names (the name a disk was initialized with).  The';
+      RpAdd(t);
+      t := 'names on the desktop are in each disk''s desktop catalog, which the';
+      RpAdd(t);
+      t := 'desktop holds open privately: a tool cannot read it~ (OPEN 873)~.';
+      RpAdd(t)
+   end;
+   RpEnd
+end;
+
+{------------------------------------------------------------------------}
+{ D: the devices.                                                        }
+{------------------------------------------------------------------------}
+
+procedure PgDevs;
+var i : integer;
+    t, s1, s2, s3, s4, s5, s6 : Str255;
+begin
+   RpClear;
+   rpTitle := 'Devices';
+   TiScan;
+   TiNum(tiDvAll, s1);
+   t := concat(s1, ' devices the OS lists, built-in first~  (GetNxtConfig, LOOKUP of each)~:');
+   if ttTech then pgCol := 105 else pgCol := 220;     { REV E: plain labels are places }
+   RpFrame(1);                          { REV G: the devices box }
+   RpHead(t);
+   if tiDvAll > tiDvN then begin
+      TiNum(tiDvN, s1);
+      t := concat('(only the first ', s1, ' are kept and shown)');
+      RpAdd(t)
+   end;
+   for i := 1 to tiDvN do begin
+      TiSlotNm(tiDv[i].dSlot, s1);
+      TiNum(tiDv[i].dChan, s2);
+      TiNum(tiDv[i].dDev, s3);
+      TiNum(tiDv[i].dDrvId, s4);
+      TiDrvNm(tiDv[i].dDrvId, s5);
+      if tiDv[i].dLkEc > 0 then begin
+         TiNum(tiDv[i].dLkEc, s6);
+         s6 := concat('LOOKUP error ', s6)
+      end
+      else begin
+         TiKind(tiDv[i].dKind, s6);
+         if tiDv[i].dMount then
+            s6 := concat(s6, ', mounted')
+      end;
+      if tiDv[i].dMount and (length(tiDv[i].dDesk) > 0) then     { REV E }
+         s6 := concat(s6, ', "', tiDv[i].dDesk, '"');
+      if ttTech then
+         t := concat(tiDv[i].dName, '|', s1, ' ch ', s2, ' dev ', s3, ', driver ', s4,
+                     s5, ': ', s6)
+      else begin                        { REV E: plain = the place in plain words, no #number }
+         TiWhere(i, s1);
+         if (tiDv[i].dSlot >= 1) and (tiDv[i].dSlot <= 3) and (tiDv[i].dKind = 4) then
+            s1 := concat(s1, ', the card itself')     { e.g. #2 on the 2/10: no I/O }
+         else if tiDv[i].dDev <> 0 then
+            s1 := concat(s1, ', device ', s3);
+         if tiDv[i].dMount and (tiDv[i].dKind = 0) and (length(tiDv[i].dVol) > 0) and (length(tiDv[i].dDesk) = 0) then
+            s6 := concat(s6, ', "', tiDv[i].dVol, '"');
+         t := concat(s1, '|', s6)
+      end;
+      if (tiDv[i].dLkEc <= 0) and (tiDv[i].dKind = 0) then begin    { REV B: a disk glyph }
+         if tiDv[i].dRemov then
+            RpGfx(gkDisk, 1, 0, 0, 30, t)
+         else
+            RpGfx(gkDisk, 0, 0, 0, 30, t)
+      end
+      else
+         RpAdd(t)
+   end;
+   if ttTech then begin                 { REV E: before the cards (LisaEm: alone on part 2) }
+      TiNum(tiDvEc, s1);
+      TiNum(tiPmEc, s2);
+      t := concat('The list ended with ', s1, ' (799 = no more); Read_PMem gave ', s2, '.');
+      RpAdd(t)
+   end;
+   TiDvCards                            { REV D: the slot cards by name }
+end;
+
+{------------------------------------------------------------------------}
+{ M: memory.                                                             }
+{------------------------------------------------------------------------}
+
+procedure PgMem;
+var mInf   : minfo;
+    pm     : pMemRec;
+    ec, pmEc, l, ref, nSeg : integer;
+    swap, dBnd, cur, big, loss : longint;
+    pcInf  : procinfoRec;
+    dsi    : dsinfoRec;
+    schEc  : integer;
+    t, s1, s2, s3, s4 : Str255;
+begin
+   RpClear;
+   rpTitle := 'Memory';
+
+   MACH_INFO(ec, mInf);
+   if ec > 0 then begin
+      TiNum(ec, s1);
+      t := concat('Total memory:  MACH_INFO error ', s1)
+   end
+   else begin
+      TiKB(mInf.memsize, s1);
+      TiNumC(mInf.memsize, s2);
+      TiNum(mInf.cpu_board, s3);
+      t := concat(s1, ' = ', s2, ' bytes~  (MACH_INFO)');
+      RpFrame(1);                       { REV G: the memory box, the bar its title }
+      RpGfx(gkMem, mInf.memsize, 0, 0, 245, t);      { REV B: the bar }
+      t := concat('      the boot ROM''s count, of 2 MB at most~;  CPU board ', s3, '  (MACH_INFO)')
+   end;
+   RpAdd(t);
+
+   Read_PMem(pmEc, pm);
+   loss := TiByte(pm[60]);
+   loss := loss * 256 + TiByte(pm[61]);
+   TiNumC(loss, s1);
+   t := concat('Kept back from use by parameter memory~ (MEM_LOSS)~:  ', s1, ' bytes');
+   RpAdd(t);
+   if not ttTech then begin             { REV G: in the memory box }
+      t := 'The OS gives a tool no free-memory figure for the whole Lisa.';
+      RpAdd(t)
+   end;
+
+   mem_info(ec, swap, dBnd, cur, big);
+   if ec > 0 then begin
+      TiNum(ec, s1);
+      t := concat('This tool''s process:  mem_info error ', s1);
+      RpAdd(t)
+   end
+   else begin
+      t := 'This tool''s process~  (mem_info)~:';
+      RpFrame(1);                       { REV G }
+      RpHead(t);
+      TiKB(swap, s1);
+      TiKB(dBnd, s2);
+      t := concat('      swap space it may still take ', s1, ';  data bound now ', s2);
+      RpAdd(t);
+      TiNumC(cur, s1);
+      TiNumC(big, s2);
+      t := concat('      this code segment ', s1, ' bytes;  largest it can call ', s2, ' bytes');
+      RpAdd(t)
+   end;
+
+   Sched_Class(schEc, false);
+   Info_Process(ec, My_ID, pcInf);
+   Sched_Class(schEc, true);
+   if ec = 0 then begin
+      TiNum(pcInf.global_id, s1);
+      TiNum(pcInf.father_id, s2);
+      TiNum(pcInf.priority, s3);
+      t := concat('      process ', s1, ', started by process ', s2, ', priority ', s3,
+                  '~  (Info_Process)');
+      RpAdd(t)
+   end;
+
+   t := 'Its data segments~  (info_ldsn 1 to 16, info_dataseg)~:';
+   RpFrame(1);                          { REV G }
+   RpHead(t);
+   nSeg := 0;
+   for l := 1 to 16 do begin
+      info_ldsn(ec, l, ref);
+      if ec = 0 then begin
+         info_dataseg(ec, ref, dsi);
+         nSeg := nSeg + 1;
+         TiNum(l, s1);
+         if ec <> 0 then begin
+            TiNum(ec, s2);
+            t := concat('      ldsn ', s1, ':  info_dataseg error ', s2)
+         end
+         else begin
+            TiKB(dsi.mem_size, s2);
+            TiKB(dsi.disc_size, s3);
+            TiNum(dsi.numb_open, s4);
+            if dsi.disc_size = 0 then
+               t := concat('      ldsn ', s1, ':  ', s2, ' in memory, no disk copy, opened ', s4)
+            else
+               t := concat('      ldsn ', s1, ':  ', s2, ' in memory, ', s3, ' on disk "',
+                           dsi.volname, '", opened ', s4)
+         end;
+         RpAdd(t)
+      end
+   end;
+   if nSeg = 0 then begin
+      t := '      none bound';
+      RpAdd(t)
+   end;
+
+   if ttTech then begin                 { REV G: plain has it in the memory box }
+      t := 'The OS gives a tool no free-memory figure for the whole Lisa.';
+      RpAdd(t)
+   end
+end;
+
+{------------------------------------------------------------------------}
+{ P: settings.                                                           }
+{------------------------------------------------------------------------}
+
+procedure PgSets;
+var pm   : pMemRec;
+    ec, b4, b5, b6, b7, b8, x, y : integer;
+    v    : longint;
+    rep1, rep2 : MilliSeconds;
+    t, s1, s2, s3, s4 : Str255;
+begin
+   RpClear;
+   rpTitle := 'Settings';
+
+   Read_PMem(ec, pm);
+   TiNum(ec, s1);
+   t := concat('Parameter memory~  (Read_PMem, ecode ', s1, ')~, read only:');
+   RpFrame(1);                          { REV G }
+   RpHead(t);
+   v := TiByte(pm[0]);
+   v := v * 256 + TiByte(pm[1]);
+   TiNum(v, s1);
+   v := TiByte(pm[2]);
+   v := v * 256 + TiByte(pm[3]);
+   TiNum(v, s2);
+   v := TiByte(pm[62]);
+   v := v * 256 + TiByte(pm[63]);
+   TiHex(v, 4, s3);
+   TiNum(TiByte(pm[9]), s4);
+   t := concat('      version ', s1, ', time stamp ', s2, ', check sum ', s3,
+               ', configured devices ', s4);
+   RpAdd(t);
+   b4 := TiByte(pm[4]);
+   b5 := TiByte(pm[5]);
+   b6 := TiByte(pm[6]);
+   b7 := TiByte(pm[7]);
+   b8 := TiByte(pm[8]);
+   TiNum(b4 div 16, s1);
+   TiNum(b4 mod 16, s2);
+   TiNum(b5 div 16, s3);
+   TiNum(b5 mod 16, s4);
+   t := concat('      start-up device ', s1, ' (ROM code), contrast ', s2,
+               ', dim ', s3, ', beep ', s4);
+   RpAdd(t);
+   TiYesNo(((b6 div 128) mod 2) = 1, s1);
+   TiYesNo(((b6 div 64) mod 2) = 1, s2);
+   TiYesNo(((b6 div 32) mod 2) = 1, s3);
+   TiNum(b6 mod 16, s4);
+   t := concat('      mouse ', s1, ', long memory test ', s2, ', mouse scaling ', s3,
+               ', double-click ', s4);
+   RpAdd(t);
+   TiNum(b7 div 16, s1);
+   TiNum(b7 mod 16, s2);
+   TiNum(b8 div 16, s3);
+   t := concat('      screen dims after code ', s1, ', key repeat codes ', s2, ' and ', s3);
+   RpAdd(t);
+
+   t := 'The hardware library now~  (HwInt)~:';
+   RpFrame(1);                          { REV G }
+   RpHead(t);
+   TiNum(Contrast, s1);
+   TiNum(DimContrast, s2);
+   TiNum(Volume, s3);
+   TiNumC(FadeDelay div 1000, s4);
+   t := concat('      contrast ', s1, ', dim ', s2, ', speaker volume ', s3,
+               ', screen dims after ', s4, ' s');
+   RpAdd(t);
+   RepeatRate(rep1, rep2);
+   ScreenSize(x, y);
+   TiNumC(rep1, s1);
+   TiNumC(rep2, s2);
+   TiNum(x, s3);
+   TiNum(y, s4);
+   t := concat('      key repeat after ', s1, ' ms, then every ', s2, ' ms;  screen ', s3,
+               ' x ', s4, ' pixels');
+   RpAdd(t);
+   TiHex(TiU16(Keyboard), 2, s1);
+   TiNum(Legends, s2);
+   TiNumC(Timer div 1000, s3);
+   t := concat('      keyboard ID ', s1, ', legends ', s2, ';  millisecond timer at ', s3,
+               ' s');
+   RpAdd(t)
+end;
+
+{------------------------------------------------------------------------}
+{ R: the boot ROM's results.  Three routines so that no one of them     }
+{ holds too many string literals (LOS note 79).                         }
+{------------------------------------------------------------------------}
+
+procedure PgRomA;
+var t : Str255;
+begin
+   t := 'The boot ROM leaves its test results at $180-$2AF.  A tool runs in user';
+   RpAdd(t);
+   t := 'mode and cannot read there; a later version may read them through the';
+   RpAdd(t);
+   t := 'ESPFuji driver.  Each item, and what the OS gives instead (if anything):';
+   RpAdd(t);
+   t := '$180  power-up status (0 = OK):  needs the ESPFuji driver (later)';
+   RpAdd(t);
+   t := '$184  memory sizing, $186 RAM test results:  needs the driver (later)';
+   RpAdd(t);
+   t := '$1A6  parity error address, $1AA error latch:  needs the driver (later)';
+   RpAdd(t);
+   t := '$1AC  D7 at an exception, $1B0 MMU tests:  needs the driver (later)';
+   RpAdd(t);
+   t := '$1B2  keyboard ID:  the OS gives the same through HwInt Keyboard (P)';
+   RpAdd(t);
+   t := '$1B3  boot device ID:  OSBOOTVOL gives the OS''s name for it (S)';
+   RpAdd(t);
+   t := '$1B4  boot failure data:  needs the driver (later)';
+   RpAdd(t);
+   t := '$1BA  clock setting at start-up:  the clock now is on page S';
+   RpAdd(t);
+   t := '$1C0  registers saved by the ROM:  needs the driver (later)';
+   RpAdd(t)
+end;
+
+procedure PgRomB;
+var t : Str255;
+begin
+   t := '$240  system serial number:  needs the driver (later); see the note';
+   RpAdd(t);
+   t := '$268-$27D  parity error search, chip row and column:  driver (later)';
+   RpAdd(t);
+   t := '$280  exception data save area:  needs the driver (later)';
+   RpAdd(t);
+   t := '$294  highest memory address + 1:  needs the driver (later)';
+   RpAdd(t);
+   t := '$298-$29D  slot card IDs:  CARDS_EQUIPPED reads the cards itself (S)';
+   RpAdd(t);
+   t := '$2A1  disk ROM ID:  needs the driver (later)';
+   RpAdd(t);
+   t := '$2A4  lowest memory address:  needs the driver (later)';
+   RpAdd(t);
+   t := '$2A8  total memory:  MACH_INFO reads this one for the OS (S, M)';
+   RpAdd(t);
+   t := '$2AC  serial chip test, $2AD memory board slot:  driver (later)';
+   RpAdd(t);
+   t := '$2AE  disk controller self-test:  needs the driver (later)';
+   RpAdd(t);
+   t := '$2AF  system type 0-3:  MACH_INFO''s I/O board is the OS''s own test (S)';
+   RpAdd(t);
+   t := 'The ROM version is in the ROM itself:  needs the driver (later)';
+   RpAdd(t)
+end;
+
+procedure PgRomC;
+var t : Str255;
+begin
+   t := 'Serial number: only the privileged GET_SERIAL_NO gives it out.';
+   RpAdd(t);
+   t := 'Map: the boot ROM source Lisa_Boot_ROM_RM248.E (equates, Revision 2H).';
+   RpAdd(t)
+end;
+
+procedure PgRomP;
+{ REV G: page R plain, in words and boxes (Tim: boxes on every plain     }
+{ page).  The same facts as the technical table, without the addresses. }
+var t : Str255;
+begin
+   t := 'What the boot ROM does when the Lisa is switched on';
+   RpFrame(1);
+   RpHead(t);
+   t := 'It tests the memory (size, RAM, parity), the MMU, the keyboard, the';
+   RpAdd(t);
+   t := 'serial chip, the disk controller and the slot cards, then starts the';
+   RpAdd(t);
+   t := 'Lisa from its start-up disk.  It keeps the results in low memory.';
+   RpAdd(t);
+   t := 'What a tool can see, through the Office System';
+   RpFrame(1);
+   RpHead(t);
+   t := 'The memory (pages S, M), the keyboard (P), the start-up disk (S),';
+   RpAdd(t);
+   t := 'the slot cards (S, D), the kind of I/O board (S), the clock (S).';
+   RpAdd(t);
+   t := 'What a tool cannot see yet';
+   RpFrame(1);
+   RpHead(t);
+   t := 'The ROM''s own test results, its version and the serial number: a';
+   RpAdd(t);
+   t := 'tool cannot read them.  A later version may, with the ESPFuji driver.';
+   RpAdd(t);
+   RpFrame(0);
+   t := 'T shows each item with its address (Apple''s boot ROM source, 2H).';
+   RpAdd(t)
+end;
+
+procedure PgRom;
+begin
+   RpClear;
+   rpTitle := 'Boot ROM results';
+   if not ttTech then begin             { REV G }
+      PgRomP;
+      exit(PgRom)
+   end;
+   PgRomA;
+   PgRomB;
+   PgRomC
+end;
+
+{------------------------------------------------------------------------}
+{ ?: help.                                                               }
+{------------------------------------------------------------------------}
+
+procedure PgHelpP;
+{ REV G: the help page plain, in two boxes. }
+var t : Str255;
+begin
+   t := 'Lisa TattleTale shows what the Office System tells a tool about';
+   RpFrame(1);
+   RpHead(t);
+   t := 'this Lisa.  Every value comes from an OS or hardware library call:';
+   RpAdd(t);
+   t := 'T names it.  Nothing is written, except by N: it writes request';
+   RpAdd(t);
+   t := 'pages into the ESPFuji mailbox file beside the tool.  Disks, their';
+   RpAdd(t);
+   t := 'desktop catalogs and parameter memory are only read.  What a tool';
+   RpAdd(t);
+   t := 'cannot read is on page R.  In LisaEm the values are LisaEm''s.';
+   RpAdd(t);
+   t := 'Press a key for a page; it is read fresh each time:';
+   RpFrame(1);
+   RpHead(t);
+   t := '   S  summary          V  volumes          C  what is on each disk';
+   RpAdd(t);
+   t := '   D  devices          M  memory           P  settings';
+   RpAdd(t);
+   t := '   R  boot ROM results                     N  network (ESPFuji)';
+   RpAdd(t);
+   t := '   T  plain view or technical view (the OS call behind each value)';
+   RpAdd(t);
+   t := '   ?  this help        Q  Save & Put Away';
+   RpAdd(t);
+   t := 'A page longer than the window: its key again shows the next part.';
+   RpAdd(t)
+end;
+
+procedure PgHelp;
+var t : Str255;
+begin
+   RpClear;
+   rpTitle := 'How to use it';
+   if not ttTech then begin             { REV G: two boxes }
+      PgHelpP;
+      exit(PgHelp)
+   end;
+   t := 'Lisa TattleTale shows what the Office System tells a tool about this';
+   RpAdd(t);
+   t := 'Lisa.  Press a key for a page; it is read fresh each time:';
+   RpAdd(t);
+   t := '   S  summary          V  volumes          C  what is on each disk';
+   RpAdd(t);
+   t := '   D  devices          M  memory           P  settings';
+   RpAdd(t);
+   t := '   R  boot ROM results                     N  network (ESPFuji)';
+   RpAdd(t);
+   t := '   T  plain view or technical view (the OS call behind each value)';
+   RpAdd(t);
+   t := '   ?  this help        Q  Save & Put Away';
+   RpAdd(t);
+   t := 'A page longer than the window: press its key again for the next part.';
+   RpAdd(t);
+   t := 'Every value comes from an OS or hardware library call (T names it).';
+   RpAdd(t);
+   t := 'Nothing is written, except by N: it writes request pages into the';
+   RpAdd(t);
+   t := 'ESPFuji mailbox file beside the tool.  Disks, their desktop catalogs';
+   RpAdd(t);
+   t := 'and parameter memory are only read, never written.';
+   RpAdd(t);
+   t := 'What a tool cannot read (the boot ROM''s results) is on page R, not';
+   RpAdd(t);
+   t := 'guessed.  In LisaEm the values are LisaEm''s, not a real Lisa''s.';
+   RpAdd(t)
+end;
+
+{$S TTLCat}
+
+{------------------------------------------------------------------------}
+{ REV E: the desktop name of each mounted volume, READ ONLY from its     }
+{ desktop catalog, the file !CATALOG in braces (layout: Apple's APDM-CAT }
+{ LIBDB: a 512-byte header, then 2048-byte pages; at the end of a page   }
+{ nkeys, type ($9999 = leaf), prior, next; the record offsets just       }
+{ before it; record = parentId 4, name length 2, name offset 2, selfId  }
+{ 4, kind 2 ...; the disk's own record is selfId 1, parentId 0, and its }
+{ name is the name on the desktop).  Opened [DRead] only, never written. }
+{------------------------------------------------------------------------}
+
+function TdB (o : integer) : integer;
+{ Byte o of the catalog page in tcPg as 0..255 (0 outside the page). }
+var b : integer;
+begin
+   if (o < 0) or (o > 2047) then
+      TdB := 0
+   else begin
+      b := tcPg[o];
+      if b < 0 then b := b + 256;
+      TdB := b
+   end
+end;
+
+function TdW (o : integer) : longint;
+{ A 16-bit field as 0..65535. }
+var w : longint;
+begin
+   w := TdB(o);
+   w := w * 256 + TdB(o + 1);
+   TdW := w
+end;
+
+function TdL (o : integer) : longint;
+{ A 32-bit field, signed. }
+var w : longint;
+    b : integer;
+begin
+   b := TdB(o);
+   if b > 127 then b := b - 256;
+   w := b;
+   w := w * 256 + TdB(o + 1);
+   w := w * 256 + TdB(o + 2);
+   w := w * 256 + TdB(o + 3);
+   TdL := w
+end;
+
+procedure TiDsk1 (i : integer);
+{ Read the desktop name of device i: every leaf page until the record  }
+{ selfId 1 / parentId 0.  dCatEc: 0 = read, else the OS's ecode (873 = }
+{ the file is open privately), -2 = no disk record found.              }
+var path : pathname;
+    fi   : fs_info;
+    ec, ec2, ref, schEc, p, np, k, nk, off, nl, no, j, b : integer;
+    did, where, sz : longint;
+    found : boolean;
+    nm : Str255;
+    one, lb, rb : string[1];
+begin
+   lb := ' ';
+   lb[1] := chr(123);
+   rb := ' ';
+   rb[1] := chr(125);
+   path := concat('-', tiDv[i].dName, '-', lb, '!CATALOG', rb);
+   LOOKUP(ec, path, fi);
+   if ec > 0 then begin
+      tiDv[i].dCatEc := ec;
+      exit(TiDsk1)
+   end;
+   sz := fi.size;
+   sz := (sz - 512) div 2048;
+   if sz > 400 then sz := 400;
+   if sz < 0 then sz := 0;
+   np := sz;
+   Sched_Class(schEc, false);
+   OPEN(ec, path, ref, [DRead]);
+   Sched_Class(schEc, true);
+   if ec > 0 then begin
+      tiDv[i].dCatEc := ec;
+      exit(TiDsk1)
+   end;
+   tiDv[i].dCatEc := -2;
+   found := false;
+   p := 0;
+   while (p < np) and (not found) do begin
+      where := p;
+      where := where * 2048 + 512;
+      did := 0;
+      Sched_Class(schEc, false);
+      READ_DATA(ec2, ref, ord4(@tcPg), 2048, did, absolute, where);
+      Sched_Class(schEc, true);
+      if (ec2 > 0) or (did <> 2048) then begin
+         if ec2 > 0 then tiDv[i].dCatEc := ec2;
+         p := np
+      end
+      else if TdW(2038) = 39321 then begin       { $9999: a leaf page }
+         nk := TdW(2036);
+         if nk > 400 then nk := 0;
+         for k := 1 to nk do
+            if not found then begin
+               off := TdW(2036 - 2 * k);
+               if (off >= 0) and (off <= 1980) then
+                  if (TdL(off) = 0) and (TdL(off + 8) = 1) then begin
+                     found := true;
+                     nl := TdW(off + 4);
+                     no := TdW(off + 6);
+                     nm := '';
+                     if (nl > 0) and (nl <= 63) and (off + no + nl <= 2036) then begin
+                        one := ' ';
+                        for j := 0 to nl - 1 do begin
+                           b := TdB(off + no + j);
+                           if (b < 32) or (b > 126) then b := 32;
+                           if (b = 124) or (b = 126) then b := 45;    { no '|' or '~' }
+                           one[1] := chr(b);
+                           nm := concat(nm, one)
+                        end
+                     end;
+                     if length(nm) > 32 then nm := copy(nm, 1, 32);
+                     tiDv[i].dDesk := nm;
+                     tiDv[i].dCatEc := 0
+                  end
+            end
+      end;
+      p := p + 1
+   end;
+   Sched_Class(schEc, false);
+   CLOSE_OBJECT(ec2, ref);
+   Sched_Class(schEc, true)
+end;
+
+procedure TiDskAll;
+{ The desktop name of every mounted disk volume. }
+var i : integer;
+begin
+   for i := 1 to tiDvN do
+      if tiDv[i].dMount and (tiDv[i].dKind = 0) then
+         TiDsk1(i)
+end;
+
+end.

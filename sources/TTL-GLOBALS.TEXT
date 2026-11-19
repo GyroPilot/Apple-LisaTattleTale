@@ -1,0 +1,267 @@
+unit TtlGlobals;
+
+{ REV A 17-Nov-2026  First build of Lisa TattleTale (tool 419328), a     }
+{                     TattleTech-style system information tool.  State  }
+{                     and the Filer handshake, cloned from EFD-GLOBALS  }
+{                     REV L (ESPFuji Driver), the driver parts left out. }
+{ 1.0   18-Nov-2026  Title 1.0 (release).                          }
+{ REV G 18-Nov-2026  Title REV G.  Boxes on every plain page: rpFr     }
+{                     (report line -> box), frTi (a box's title line),  }
+{                     rpFrCur/rpFrN/rpGlue, lnFr (pane line -> box,     }
+{                     negative = its title line).                       }
+{ REV F 18-Nov-2026  Title REV F.  pgBoxed also for page N plain (four  }
+{                     boxes: ESPFuji, Wi-Fi, Clocks, Activity).         }
+{ REV E 18-Nov-2026  Title REV E.  Pages in BLOCKS: rpBk per report    }
+{                     line (0 = goes on with the block above, 1 = a     }
+{                     block starts, 2 = a new part starts), rpJoin      }
+{                     (RpGroup: the next lines are one block), the      }
+{                     parts of the page on show (ptN, ptTop, pgPart).   }
+{                     Per device its desktop name (dDesk, from the     }
+{                     volume's desktop catalog, read only) and the     }
+{                     ecode of that read (dCatEc).  Look item 9 Disk    }
+{                     Contents/C (page C).                              }
+{ REV D 18-Nov-2026  Title REV D.  A plain view (default) and a        }
+{                     technical view (T): ttTech.  Pages use the full   }
+{                     width (winW 700).  Per report line a mark (rpMk:  }
+{                     check, warning, bold heading, card, empty slot)   }
+{                     and a box (rpBx: page S plain = four boxes);      }
+{                     per pane line its row, x, value column x and mark }
+{                     (lnRow, lnX, lnCx, lnMk).  pgCol = the value      }
+{                     column of a page (a '|' in a line starts it).     }
+{ REV C 17-Nov-2026  Title REV C (page N: UTC note and the time zone).   }
+{ REV B 17-Nov-2026  Page N (TtlNet: what ESPFuji reports) and small     }
+{                     pictures beside the text (TtlGfx): the picture    }
+{                     table gxK..gxTx, rpGx (report line -> picture) and }
+{                     lnGx (pane line -> picture).                       }
+
+{ TTL-GLOBALS.TEXT -- Lisa TattleTale.                                    }
+{ The OS calls are in unit TtlInfo (TTL-INFO), which fills the report    }
+{ lines below; MAIN shows them a part at a time.  This unit is state.    }
+
+INTERFACE
+
+uses (*$U UnitStd.obj *)   UnitStd,
+     (*$U UnitHz.obj *)    UnitHz,
+     (*$U Storage.obj *)   Storage,
+     (*$U QuickDraw.obj *) QuickDraw,
+     (*$U Fontmgr.obj *)   FontMgr,
+     (*$U SysCall.obj *)   SysCall,
+     (*$U wm.events.obj *) Events,
+     (*$U wm.folders.obj *) Folders,
+     (*$U wm.menus.obj *)  Menus,
+     (*$U AlertMgr.obj *)  AlertMgr,
+     (*$U WMLstd.obj *)    WMLstd,
+     (*$U WMlCrs.obj *)    WMLCrs,
+     (*$U FilerComm.obj *) FilerComm;
+
+const
+   ttlVersion = 'Lisa TattleTale 1.0';
+
+   winW = 700;                { the window (REV D: full width; was 600) }
+   winH = 300;
+   maxLines = 30;             { pane lines kept and drawn (REV D: S plain has 4 boxes) }
+   lineHt   = 16;
+   bodyMax  = 14;             { report lines on one part of a page: with ClipRect }
+                              { the 600 x 300 window holds 18 lines (LisaEm REV A) }
+   maxRp    = 60;             { report lines a page may have }
+   maxDev   = 24;             { devices kept from GetNxtConfig }
+   maxGx    = 40;             { pictures one page may have (REV B) }
+   maxPt    = 10;             { parts a page may have (REV E) }
+   maxFr    = 40;             { boxes a plain page may have (REV G) }
+
+   { REV B: picture kinds (TtlGfx GxDraw) }
+   gkMem   = 1;               { memory bar: a = bytes }
+   gkVol   = 2;               { volume bar: a = used, b = total }
+   gkSlots = 3;               { the three slots: a, b, c = card IDs (uses the next line too) }
+   gkWifi  = 4;               { Wi-Fi fan: a = rssi dBm, b = 1 when connected }
+   gkHeap  = 5;               { ESPFuji heap: a = KB free now, b = KB at the lowest }
+   gkDisk  = 6;               { disk glyph: a = 1 when removable }
+
+   { REV D: marks drawn left of a line (TtlGfx GxMark) }
+   mkNone  = 0;
+   mkOk    = 1;               { a small check mark: fine }
+   mkWarn  = 2;               { a small triangle with "!": look at this }
+   mkHead  = 3;               { no glyph: the line is a box heading, drawn bold }
+   mkCard  = 4;               { a small filled box: a card in that slot }
+   mkEmpty = 5;               { a small empty box: an empty slot }
+   mkWid   = 18;              { a mark's room: the text moves this far right }
+
+   { REV D: page S plain = four boxes; rows of a box: heading + bxRows }
+   bxRows  = 5;
+
+   { Menus.  A '-' separator COUNTS as an item position.                 }
+   mFile = 1;                 { "File/Print" }
+      miAsideAll = 1;
+      miAside    = 2;
+      { 3 is a separator }
+      miPutAway  = 4;
+
+   mLook = 2;                 { "Look" }
+      miSum  = 1;             { Summary/S }
+      miVols = 2;             { Volumes/V }
+      miDevs = 3;             { Devices/D }
+      miMem  = 4;             { Memory/M }
+      miSets = 5;             { Settings/P }
+      miRom  = 6;             { Boot ROM/R }
+      miNet  = 7;             { Network/N (REV B) }
+      miView = 8;             { Plain or Technical/T (REV D) }
+      miCat  = 9;             { Disk Contents/C (REV E) }
+
+   mHelp = 3;                 { "Help" }
+      miHelpUse = 1;          { How to Use/? }
+
+   mVer = 4;                  { "Version" }
+      miAbout = 1;
+
+   lastBarMenu = 4;
+   lastMenu    = 4;
+
+   alertVerNum = 1;
+   alrtAbou   = 11;           { the About box }
+
+   { Heap: only the alert cache lives here.  4,000 integers = 8,000 bytes. }
+   maxHeap = 4000;
+
+type
+   StatStr = string[80];
+   TtByte  = -128..127;       { REV E: a byte of a catalog page }
+
+   { one device from GetNxtConfig, with what LOOKUP said about it }
+   TDvRec = record
+              dName   : e_name;    { the OS's device name, e.g. #12 }
+              dSlot   : integer;   { position as GetNxtConfig gives it }
+              dChan   : integer;
+              dDev    : integer;
+              dDrvId  : longint;   { driver id }
+              dLkEc   : integer;   { LOOKUP's ecode }
+              dKind   : integer;   { ord(devt) }
+              dMount  : boolean;
+              dBlkStr : boolean;   { block structured }
+              dRemov  : boolean;
+              dEject  : boolean;
+              dVol    : e_name;    { volume name when mounted }
+              dVSize  : longint;   { blocks on the volume }
+              dFree   : longint;   { free pages }
+              dFiles  : integer;
+              dDataSz : integer;   { data bytes a page }
+              dFsVer  : integer;
+              dOpen   : longint;   { open count }
+              dDesk   : e_name;    { REV E: its name on the desktop (catalog), '' = not read }
+              dCatEc  : integer;   { REV E: ecode of reading the catalog (0 = read) }
+            end;
+
+var
+   theEvent  : EventRecord;
+   myWindow  : WindowPtr;
+   toldToDie : boolean;
+   initing   : boolean;
+   myMenus   : array [1..lastMenu] of MenuInfo;
+   allAlerts : TAlertFile;
+   myZone    : array [0..maxHeap] of integer;
+
+   { the window pane }
+   statLine  : array [1..maxLines] of StatStr;
+   statCnt   : integer;
+   quiet     : boolean;       { TRUE while a page is being built }
+   ftBlink   : boolean;       { REV F: the foot line blinks (a part, not the last, is on show) }
+   ftInv     : boolean;       { REV F: it is in inverse video now }
+   ftAt      : longint;       { REV F: HwInt Timer (ms) of the next change }
+
+   { the report of the page on show }
+   rpLine    : array [1..maxRp] of StatStr;
+   rpCnt     : integer;
+   rpTitle   : StatStr;
+   pgKey     : char;          { the key of the page on show }
+   pgTop     : integer;       { its first report line on show }
+
+   { what the last scan found }
+   tiDv      : array [1..maxDev] of TDvRec;
+   tiDvN     : integer;
+   tiDvAll   : integer;       { devices GetNxtConfig gave, kept or not }
+   tiDvEc    : integer;       { the ecode that ended GetNxtConfig }
+   tiPmEc    : integer;       { Read_PMem's ecode }
+   tiBoot    : e_name;        { OSBOOTVOL }
+   tiBootEc  : integer;
+   tiOwnPath : pathname;      { Info_Process: this tool's file }
+   tiPathEc  : integer;
+
+   { REV B: the pictures of the page being built / on show }
+   gxN       : integer;       { pictures in the table }
+   rpWrap    : integer;       { RpAdd cuts lines longer than this (74; page N part 2: 62) }
+   gxK       : array [1..maxGx] of integer;   { kind }
+   gxTx      : array [1..maxGx] of integer;   { x where the line's text starts }
+   gxA, gxB, gxC : array [1..maxGx] of longint;
+   rpGx      : array [1..maxRp] of integer;   { report line -> picture, 0 = none }
+   lnGx      : array [1..maxLines] of integer; { pane line -> picture, 0 = none }
+
+   { REV D: views, marks, boxes, columns }
+   ttTech    : boolean;       { TRUE = technical view: the OS call beside each value }
+   pgBoxed   : boolean;       { the page on show is S or N in boxes (one part, no tags) }
+   pgCol     : integer;       { x of the value column of the page ('|' in a line) }
+   rpMk      : array [1..maxRp] of integer;     { report line -> mark (mk*) }
+   rpBx      : array [1..maxRp] of integer;     { report line -> box 1..4, 0 = none }
+   lnMk      : array [1..maxLines] of integer;  { pane line -> mark }
+   lnRow     : array [1..maxLines] of integer;  { pane line -> row 1..17 }
+   lnX       : array [1..maxLines] of integer;  { pane line -> x of its text (or its mark) }
+   lnCx      : array [1..maxLines] of integer;  { pane line -> x of its value column }
+
+   { REV E: blocks and parts }
+   rpBk      : array [1..maxRp] of integer;     { 0 = goes on with the block above, 1 = starts a block, 2 = starts a part }
+   rpJoin    : integer;       { 0 = off; 1 = the next line starts a block, 2 = later lines join it (RpGroup) }
+   rpNewPt   : boolean;       { the next line starts a new part (RpBreak) }
+   ptN       : integer;       { parts of the page on show }
+   ptTop     : array [1..maxPt] of integer;     { first report line of each part }
+   pgPart    : integer;       { the part on show }
+
+   { REV G: boxes on the plain pages (RpFrame) }
+   rpFr      : array [1..maxRp] of integer;     { report line -> box, 0 = none }
+   frTi      : array [1..maxFr] of integer;     { box -> its title line (0 = none) }
+   rpFrCur   : integer;       { the box lines go into now, 0 = none }
+   rpFrN     : integer;       { boxes on the page being built }
+   rpGlue    : integer;       { 2: a title comes next; 1: the line after it joins it }
+   lnFr      : array [1..maxLines] of integer;  { pane line -> box, negative = its title line }
+
+   { REV E: one 2048-byte page of a desktop catalog (TtlInfo TiDsk1, TtlCat) }
+   tcPg      : array [0..2047] of TtByte;
+
+procedure HandleFilerOp (var wantsOpen : boolean);
+
+
+IMPLEMENTATION
+
+procedure HandleFilerOp {var wantsOpen : boolean};
+var fx  : FilerExt;
+    err : integer;
+begin
+   wantsOpen := false;
+   GetAddParms(err, theEvent, fx);
+
+   case fx.theFlrOp of
+
+      fcNone :
+         wantsOpen := true;              { the user opened the tool }
+
+      fcResume :
+         TellFiler(err, docClosd, internalError, theEvent.who);
+
+      fcClose, fcSuspend, fcShred :
+         begin
+            myWindow := nil;
+            TellFiler(err, docClosd, allOK, theEvent.who)
+         end;
+
+      fcCopy, fcPut :
+         TellFiler(err, docNotXfered, internalError, theEvent.who);
+
+      fcDfClose :
+         TellFiler(err, dfClosed, allOK, theEvent.who);
+
+      fcTerminate :
+         toldToDie := true;
+
+      otherwise
+
+   end
+end;
+
+end.

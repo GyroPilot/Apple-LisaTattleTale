@@ -1,0 +1,29 @@
+Lisa TattleTale 1.0 -- where its facts come from
+
+Apple's Lisa source (the Lisa_Source release, Computer History Museum):
+  LISA_OS\OS\SOURCE-CD             CARDS_EQUIPPED reads each slot card's own ROM
+  LISA_OS\OS\source-STARASM3       GET_ID_FIELD: the card ID as a 12-bit result (AND $FFF)
+  LISA_OS\OS\source-fsprim, fsui   OPEN refuses a file another program holds privately (873)
+  LISA_OS\OS\source-fsdir          AllocNode lowers the volume's free count for directory pages
+  LISA_OS\LIBS\LIBDB (libdb-OPEN)  the Desktop Manager opens each desktop catalog privately
+  APPS\APDM (APDM-CAT, APDM-DESK4, APDM-ENTRY, APDM-VOL)
+                                   desktop file names ({T<n>}obj, {D<d>T<t>}, {F<n>}, {!...}); the desktop's words
+                                   for places ("built-in hard disk", "slot 2, connector 1")
+  APPS\APIN\APIN-OFFICE            Port2ID = 2 (2-Port card), PriamID = 5 (Priam card)
+  LISA_OS\LIBS\LIBHW (LibHW-DOC, libhw-TIMERS)
+                                   the clock/calendar "restricts dates to the years 1980-1995"; the year in 4 bits
+  LISA_OS\LIBS\LIBWM (LIBWM-EVENTS) LetOthersRun, EventAvail, ImActive (the idle loop for the blinking line)
+Apple's boot ROM source, Lisa_Boot_ROM_RM248 (Revision 2H; bitsavers):
+  RM248.E                          the test results at $180-$2AF; slot card ID bits 15 bootable, 14 status,
+                                   13 icon, 12 test card; APPLENET $8001
+  RM248.B                          the slot search (masks, bootable check)
+Apple, "I/O slot cards", 07/28/84 (bitsavers pdf/apple/lisa/IO_Slot_Cards_Jul84.pdf):
+  card IDs 0001 Applenet, 0002 2-Port Card, 0003 Profile Card, 0004 4-Port Card, 0005 Priam Card,
+  9001 I/O Port Test Card, 9002 DMA Test Card; the ID bits; the card ROM's first five words
+LisaList2:
+  sigma7, "Lisa Sun Remarketing scsi card 92 error", reply 12, 7 Jun 2025 (topic 640): the Sun Remarketing SCSI
+  card's ID byte $1B; $E01B with the QuickBoot ROM
+  topic 40 ("Really super weird things about the Lisa"): the Tecmar card has no ROM ID
+ESPFuji (the parallel FujiNet firmware for the ESProFile): the mailbox requests HELLO, WIFI, CLOCK, STATUS, TRACE
+  and their answers; the ESP32's Wi-Fi disconnect reason codes (esp_wifi)
+Tim O'Connor's twin-year unit (LisaTwinClock / LisaSolstice, BSH-TWUNIT.TEXT): twin years 1981-1995
