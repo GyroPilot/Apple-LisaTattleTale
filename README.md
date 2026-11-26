@@ -5,6 +5,10 @@ tells a tool about the Lisa it runs on. The machine and its memory, each disk by
 hard disk, floppy, a slot card's port), what is on each disk, the devices and slot cards, parameter memory and the
 hardware settings, what the boot ROM tests, and what an ESPFuji ESProFile reports about itself and its Wi-Fi.
 
+**As debuted and seen on David Greelish's ClassicComputingMedia channel**, where Lisa TattleTale was first
+announced (YouTube, 25 November 2026): [watch the interview](https://youtu.be/CVZXU_ZMdVE); TattleTale
+[starts at 35:50](https://youtu.be/CVZXU_ZMdVE?t=2150).
+
 Tool number **419328** in the GyroPilot series. Lisa Pascal, Workshop 3.0, Lisa Office System 3.1.
 
 ## Two views
