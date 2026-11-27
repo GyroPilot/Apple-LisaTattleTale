@@ -32,6 +32,84 @@ press its key again for the next part; the "Its key again: next part." line blin
 | T | plain or technical view |
 | ? | help; Q Save & Put Away |
 
+## Features
+
+**In general**
+- Eight information pages, each on one key and in the Look menu; every page is read fresh each time its key is
+  pressed.
+- Two views of every page: plain (framed boxes, plain words) and technical (the OS call, device numbers, IDs and
+  ecodes behind each value).
+- Long pages come in parts; the foot line says what the key does next (next part, next disk, back to part 1, asks
+  again), and the "next part" line blinks while more follow.
+- Small pictures beside the text: a memory bar, a used/free bar per disk, the three slots as boxes, a Wi-Fi fan lit
+  by the signal, an ESP32 memory bar, a disk glyph, check marks and warning triangles.
+- Read only, except the status requests of page N. What a tool cannot read is said on the page, not guessed.
+- Help page, About box, Set Aside, Save & Put Away.
+
+**S: summary**
+- Machine: the model from the I/O board (Lisa 1 with Twiggy drives, Lisa 2/10, 2/5 style, Lisa 2 without a built-in
+  disk), memory with a bar, keyboard ID, start-up disk.
+- Disks: each mounted volume with its free space; a warning when one is nearly full or full.
+- Slots and devices: the three slots with the card names and what is attached ("hard disks on ports 1 and 2"), and
+  the number of devices.
+- Clock: date and time, or "not set", with the note that a Lisa clock keeps the years 1980-1995 only.
+- Technical view: also the tool's own path, and the size and version fields of the system files.
+
+**V: volumes**
+- The number of disk devices and how many have a volume mounted.
+- Each disk by where it is connected: built-in hard disk, floppy, upper or lower Twiggy, parallel port, a slot
+  card's port.
+- Volume name (the start-up disk is marked), percent used, used and free space, file count, a used/free bar.
+- "Nearly full" above 95 percent and "Full: no space left"; free space never shows below 0.
+- "No disk in it" for an empty floppy drive, "no volume mounted" otherwise.
+- Technical view: device name, removable or not, open files, ecodes.
+
+**C: what is on each disk**
+- Tools with their names and tool numbers (Apple's tools and the GyroPilot series by name, others by number); a
+  tool whose program file is missing is flagged.
+- Documents and stationery, each with the tool that made it.
+- The folder count, and the blocks used by tools, by documents, by the desktop's own files and by everything else.
+- C after the last part shows the next disk. Up to 40 tools and 40 documents a disk are listed; beyond that the
+  page says how many more there are.
+
+**D: devices and slot cards**
+- Every device the OS lists, built-in first: name, position (slot, serial chip, parallel port, built-in disk, Sony
+  port, console), channel, device number, driver, kind, and whether a volume is mounted.
+- Slot cards by name: AppleNet, Apple Parallel 2-Port, ProFile, 4-Port and Priam (from Apple's "I/O slot cards"
+  sheet of 28 July 1984) and the Sun Remarketing SCSI card; any other card by its ID.
+
+**M: memory**
+- Total memory in bytes (the boot ROM's count, 2 MB at most) and the CPU board; memory kept back by parameter
+  memory.
+- This tool's own process: swap space, code segment size, process number, parent, priority; its data segments with
+  their size in memory and on disk.
+- Says that the OS gives a tool no free-memory figure for the whole Lisa.
+
+**P: settings**
+- Parameter memory (read only): version, time stamp, check sum, configured devices, start-up device, contrast,
+  dim, beep, mouse, long memory test, mouse scaling, double-click, screen dim delay, key repeat.
+- The hardware library now: contrast, dim level, speaker volume, seconds until the screen dims, key repeat timing,
+  screen size in pixels, keyboard ID and legends, millisecond timer.
+
+**R: boot ROM**
+- Plain view: what the boot ROM tests at power-on, what a tool can see of it and what it cannot.
+- Technical view: every item of the ROM's result area ($180-$2AF) by address, each with what the OS gives instead,
+  if anything (from Apple's boot ROM source, revision 2H).
+
+**N: network (ESPFuji)**
+- ESPFuji: firmware version, time since power-up, ESP32 memory free and at its lowest, with a bar.
+- Wi-Fi: status, signal in dBm and in words with the fan picture, IP address, which of the saved networks is in
+  use, and, when not connected, why in words (no network of that name in reach, the network refused the login,
+  signal lost, login expired, it left the network).
+- Clocks: ESPFuji's clock and the Lisa's clock side by side, with the twin year explained.
+- Activity: requests taken and answered, pages served, the last web page's size and whether it is still open, and
+  how many requests this page wrote.
+- Technical view: each answer word for word (HELLO, WIFI, CLOCK, STATUS, TRACE), and the steps to set ESPFuji's
+  time zone.
+- When nothing answers the page says why: the tool is not on the ESProFile that runs ESPFuji, the mailbox file is
+  missing, or nothing answered in time. Both mailbox file names are found ("ESPFuji Mailbox" and the older
+  MAILBOX.DATA).
+
 ## What it writes
 
 Nothing, except that **N** writes request pages into the ESPFuji mailbox file beside the tool (status requests
