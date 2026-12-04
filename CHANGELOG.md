@@ -1,5 +1,22 @@
 # Lisa TattleTale changelog
 
+## 2.0 -- 3 December 2026 -- RELEASE
+- 2.0 REV B as tested on the Lisa 2/10 (3 Dec): only the version text changed (padded to the same length, so the
+  program is byte for byte the tested one apart from those letters). The About box names the ROM page and the helper.
+- **Page R: the ROMs themselves**, through a 1,536-byte read-only helper driver (SYSTEM.CD_TTLROM) that the tool puts
+  on the start-up disk only after Y. Boot ROM version and checksum word, all 16,384 bytes compared with the public
+  dumps (B, C, D, F, H, 3A); the I/O board ROM's ID byte; each slot card's ROM, its version and the public dump it
+  matches. T shows every sum. On the 2/10: boot ROM H and card ROM 1.00 (341-0193-A), both the same as the dumps.
+- **Saved configurations (W, F, L, X) and comparisons (K)**: plain Workshop text files on the tool's disk; compare two,
+  or one with this Lisa now (RETURN); lines that change by themselves (clock, free space) left out unless A; a hex
+  number counts as a number in a comparison.
+- **A scroll bar** on long pages; questions shown as a black bar; the serial number on the Summary page.
+- Fixed on the way: a question line one character longer than its field (would have overwritten memory); a ROM box
+  could split across two parts; a helper left attached by a crash is now reused.
+
+## 1.1 (REV A-F, 28 Nov - 1 Dec 2026) -- test builds, never released
+- Saving, comparing, the scroll bar and the serial number (see 2.0); six fixes from Tim's REV E test on the 2/10.
+
 ## 1.0 -- November 2026 -- RELEASE
 - REV G released as 1.0 (Tim, 18 Nov): the version and the About box say 1.0; the About box ends "T. O'Connor
   (bmwcyclist), 2026."; "a later version" instead of "a later REV" on page R.

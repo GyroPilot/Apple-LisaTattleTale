@@ -1,0 +1,967 @@
+unit TtlSnap;
+
+{ TTL-SNAP.TEXT -- Lisa TattleTale  ***  1.1 REV A  ***                   }
+{ REV A 28-Nov-2026  New (Tim, 28 Nov: "save configurations as a file ... }
+{                     and compare one configuration to another").         }
+{                                                                        }
+{ SAVE.  SnSave builds every page in the technical view with TtlFile's   }
+{ hook on (flCapOn): each line of a page goes into the file whole,       }
+{ before it is cut to the window.  A page starts with a line             }
+{ "*** K  Title".  Left out on purpose: the Wi-Fi network and the        }
+{ addresses of an ESPFuji (Tim: "Add the serial number, but not the      }
+{ Wi-Fi"), the boot ROM page and the help (the same on every Lisa).      }
+{                                                                        }
+{ COMPARE.  A value is a line "label|value" (its key: page, the heading  }
+{ above it, the label) or a line without a bar (its key: the line with   }
+{ every number replaced by #, so a changed number shows as a change).    }
+{ File OLD goes into a table of sums (key, value); file NEW is read      }
+{ against it; then OLD is read again and each difference is written to   }
+{ the result file, the NEW text fetched from its place in the NEW file.  }
+{ Lines that change by themselves (the clock, free space, this process)  }
+{ are left out unless asked for.  Only sums are kept in memory: the      }
+{ tool has 32K of globals and most are in use.                           }
+{                                                                        }
+{ VIEW.  A saved file or a comparison is shown from the disk, 14 lines   }
+{ at a time: VwOpen counts its lines and notes where every 16th starts.  }
+
+INTERFACE
+
+uses (*$U HwInt.obj *)     HwInt,
+     (*$U UnitStd.obj *)   UnitStd,
+     (*$U UnitHz.obj *)    UnitHz,
+     (*$U Storage.obj *)   Storage,
+     (*$U QuickDraw.obj *) QuickDraw,
+     (*$U Fontmgr.obj *)   FontMgr,
+     (*$U SysCall.obj *)   SysCall,
+     (*$U wm.events.obj *) Events,
+     (*$U wm.folders.obj *) Folders,
+     (*$U wm.menus.obj *)  Menus,
+     (*$U AlertMgr.obj *)  AlertMgr,
+     (*$U WMLstd.obj *)    WMLstd,
+     (*$U WMlCrs.obj *)    WMLCrs,
+     (*$U FilerComm.obj *) FilerComm,
+     (*$U TTL/GLOBALS.OBJ *) TtlGlobals,
+     (*$U TTL/FILE.OBJ *)    TtlFile,
+     (*$U TTL/INFO.OBJ *)    TtlInfo,
+     (*$U TTL/GFX.OBJ *)     TtlGfx,
+     (*$U TTL/NET.OBJ *)     TtlNet,
+     (*$U TTL/CAT.OBJ *)     TtlCat;
+
+const
+   snMaxF = 10;               { saved files the list keeps (the page is one part) }
+   snMaxE = 400;              { values of the OLD file a comparison keeps }
+   snMaxO = 60;               { values found only in the NEW file it lists }
+   vwStep = 16;               { the viewer notes where every 16th line starts }
+   vwMaxIx = 63;
+
+   { snAsk: the question on the foot line }
+   saNone = 0;
+   saCmpA = 1;                { compare: the letter of the OLD file }
+   saCmpB = 2;                { compare: the letter of the NEW file, or . }
+   saLook = 3;                { look at one: its letter }
+   saDel  = 4;                { delete one: its letter }
+   saDelY = 5;                { delete it? Y }
+   saRomY = 6;                { 2.0: put the ROM helper on the start-up disk? Y }
+
+type
+   TSnPath = string[63];      { a full file name: -#11-TTL.CONFIG.01.TEXT.  No '-' in a }
+                              { file name: the OS reads it as the end of a path part }
+                              { (MAKE_FILE and OPEN answered 1282, E_PATH_SYNTAX).   }
+   TSnLong = array [1..snMaxE] of longint;
+   TSnByte = array [1..snMaxE] of TtByte;
+
+var
+   snVol   : e_name;          { where files are saved: this tool's disk, e.g. -#11- }
+   snFN    : integer;         { saved files in the list }
+   snFMore : integer;         { ... and not kept: the list was full }
+   snFNm   : array [1..snMaxF] of e_name;     { the file's name }
+   snFVol  : array [1..snMaxF] of e_name;     { its disk, e.g. -#11- }
+   snFDv   : array [1..snMaxF] of integer;    { that disk in tiDv }
+   snMsg   : StatStr;         { what the last save, comparison or delete did }
+   snAsk   : integer;         { sa* }
+   snPick  : integer;         { the file picked by the first letter }
+   snCmpA, snCmpB : TSnPath;  { the last comparison: its two files }
+   snNmA, snNmB : StatStr;    { ... and what to call them }
+   vwOn    : boolean;         { the viewer is on show }
+   vwCmp   : boolean;         { ... with a comparison }
+   vwAll   : boolean;         { ... that kept the lines that change by themselves }
+   vwPath  : TSnPath;
+   vwTitle : StatStr;
+   vwN     : integer;         { its lines }
+   vwTop   : integer;         { the first line on show }
+   vwIx    : array [0..vwMaxIx] of longint;
+
+procedure SnInit;
+procedure SnPath   (i : integer; var path : TSnPath);
+procedure SnSave   (var path : pathname; var ok : boolean);
+procedure SnSaveNew (var ok : boolean);
+procedure SnNow    (var path : pathname; var ok : boolean);
+procedure SnDelete (i : integer);
+procedure SnCompare (var pa, pb : pathname; all : boolean; var ok : boolean);
+procedure PgFiles;
+procedure VwOpen   (var path : pathname; var ok : boolean);
+procedure VwFill;
+
+
+IMPLEMENTATION
+
+{$S TTLSnap}
+
+procedure SnOwnVol;
+{ This tool's disk: everything before the open brace of its file name   }
+{ (Info_Process, as TtlNet TnFindVol).  chr(123) is the open brace.      }
+var pcInf : procinfoRec;
+    ec, schEc, cut : integer;
+    brace : string[1];
+begin
+   snVol := '';
+   Sched_Class(schEc, false);
+   Info_Process(ec, My_ID, pcInf);
+   Sched_Class(schEc, true);
+   if ec = 0 then begin
+      brace := ' ';
+      brace[1] := chr(123);
+      cut := pos(brace, pcInf.progpathname);
+      if (cut > 1) and (cut <= 33) then
+         snVol := copy(pcInf.progpathname, 1, cut - 1)
+   end
+end;
+
+procedure SnInit;
+{ Every global of this unit (LOS pitfall 28). }
+var i : integer;
+begin
+   snFN := 0;
+   snFMore := 0;
+   for i := 1 to snMaxF do begin
+      snFNm[i] := '';
+      snFVol[i] := '';
+      snFDv[i] := 0
+   end;
+   snMsg := '';
+   snAsk := saNone;
+   snPick := 0;
+   snCmpA := '';
+   snCmpB := '';
+   snNmA := '';
+   snNmB := '';
+   vwOn := false;
+   vwCmp := false;
+   vwAll := false;
+   vwPath := '';
+   vwTitle := '';
+   vwN := 0;
+   vwTop := 1;
+   for i := 0 to vwMaxIx do
+      vwIx[i] := 0;
+   SnOwnVol
+end;
+
+{------------------------------------------------------------------------}
+{ Small things.                                                          }
+{------------------------------------------------------------------------}
+
+function SnUp (c : char) : char;
+begin
+   if (c >= 'a') and (c <= 'z') then
+      SnUp := chr(ord(c) - 32)
+   else
+      SnUp := c
+end;
+
+procedure SnTrim (var s : Str255);
+{ Spaces off both ends. }
+var a, b : integer;
+    more : boolean;
+begin
+   a := 1;
+   b := length(s);
+   more := (a <= b);
+   while more do
+      if s[a] = ' ' then begin
+         a := a + 1;
+         more := (a <= b)
+      end
+      else
+         more := false;
+   more := (b >= a);
+   while more do
+      if s[b] = ' ' then begin
+         b := b - 1;
+         more := (b >= a)
+      end
+      else
+         more := false;
+   if b < a then
+      s := ''
+   else if (a > 1) or (b < length(s)) then
+      s := copy(s, a, b - a + 1)
+end;
+
+procedure SnNoNum (var s : Str255; var t : Str255);
+{ t = s with every number (digits, commas between digits) as one #. }
+{ REV F: a hex number too: a $ with the digits 0-9 A-F after it (the  }
+{ check sum of parameter memory, $CFBE, kept its letters, so its line }
+{ had a new key each time the sum changed: 'not in NEW' + 'only in    }
+{ NEW' instead of one changed line).                                  }
+var i, n, m : integer;
+    inNum, dig, inHex : boolean;
+begin
+   t[0] := chr(255);
+   n := length(s);
+   m := 0;
+   inNum := false;
+   inHex := false;
+   for i := 1 to n do begin
+      dig := (s[i] >= '0') and (s[i] <= '9');
+      if inHex then
+         if (s[i] >= 'A') and (s[i] <= 'F') then dig := true;
+      if (not dig) and (s[i] = '$') and (i < n) then
+         if ((s[i + 1] >= '0') and (s[i + 1] <= '9')) or ((s[i + 1] >= 'A') and (s[i + 1] <= 'F')) then begin
+            dig := true;
+            inHex := true
+         end;
+      if not dig then inHex := false;
+      if (not dig) and inNum and (s[i] = ',') and (i < n) then
+         if (s[i + 1] >= '0') and (s[i + 1] <= '9') then dig := true;
+      if dig then begin
+         if not inNum then begin
+            m := m + 1;
+            t[m] := '#'
+         end;
+         inNum := true
+      end
+      else begin
+         inNum := false;
+         m := m + 1;
+         t[m] := s[i]
+      end
+   end;
+   t[0] := chr(m)
+end;
+
+procedure SnSum (var s : Str255; var s1, s2 : longint);
+{ Add s to a running pair of sums (additions only: fast on a 68000). }
+var i : integer;
+begin
+   for i := 1 to length(s) do begin
+      s1 := s1 + ord(s[i]);
+      s2 := s2 + s1
+   end;
+   s1 := s1 mod 65521;
+   s2 := s2 mod 65521
+end;
+
+function SnIn (var lab, val : Str255; w : Str255) : boolean;
+begin
+   SnIn := (pos(w, lab) > 0) or (pos(w, val) > 0)
+end;
+
+function SnMoves (var lab, val : Str255) : boolean;
+{ TRUE: this value changes by itself (the clock, free space, what this  }
+{ process holds, how many files a disk has, when the file was saved).  }
+{ lab of a line without a bar                                            }
+{ is the line with its numbers as #.                                     }
+var m : boolean;
+begin
+   m := SnIn(lab, val, 'Clock') or SnIn(lab, val, 'clock') or SnIn(lab, val, 'Saved:');
+   if not m then m := SnIn(lab, val, ' free') or SnIn(lab, val, 'timer at');
+   if not m then m := SnIn(lab, val, 'swap space') or SnIn(lab, val, 'process #');
+   if not m then m := SnIn(lab, val, 'time stamp') or SnIn(lab, val, 'in memory');
+   if not m then m := SnIn(lab, val, 'this code segment') or SnIn(lab, val, ' files:');
+   if not m then m := SnIn(lab, val, ' others');
+   SnMoves := m
+end;
+
+procedure SnSplit (var ln : Str255; var lab, val : Str255; var bar : boolean);
+{ A line into label and value at its bar; no bar: both are the line. }
+var p, n : integer;
+begin
+   n := length(ln);
+   p := pos('|', ln);
+   bar := (p > 0);
+   if bar then begin
+      if p > 1 then lab := copy(ln, 1, p - 1) else lab := '';
+      if p < n then val := copy(ln, p + 1, n - p) else val := '';
+      SnTrim(lab);
+      SnTrim(val)
+   end
+   else begin
+      lab := ln;
+      SnTrim(lab);
+      val := lab
+   end
+end;
+
+procedure SnShort (var s : Str255; var t : Str255);
+{ REV D: a heading as a label: up to its source note "  (", without    }
+{ its colon, 40 characters at most.                                    }
+var p, n : integer;
+    done : boolean;
+begin
+   t := s;
+   p := pos('  (', t);
+   if p > 1 then t := copy(t, 1, p - 1);
+   n := length(t);
+   done := false;
+   while (n > 0) and (not done) do
+      if (t[n] = ':') or (t[n] = ' ') then n := n - 1 else done := true;
+   if n = 0 then t := ''
+   else if n < length(t) then t := copy(t, 1, n);
+   if length(t) > 40 then t := copy(t, 1, 40)
+end;
+
+procedure SnEntry (var ln : Str255; var pg : char; var sec, last, shd : Str255;
+                   var isEnt, moves : boolean; var kh, vh : longint;
+                   var lab, val, hd : Str255);
+{ One line of a saved file.  pg, sec (the heading above, numbers as #)  }
+{ and last (the label above) are the reader's state.  isEnt: the line   }
+{ is a value, with the sums of its key (kh) and of its value (vh).      }
+{ REV D: shd (state) = the heading above as written; hd = the label to  }
+{ show for the line: its own, or the one above + (more), or the heading.}
+var bar : boolean;
+    s1, s2 : longint;
+    t : Str255;
+    one : string[2];
+    n : integer;
+begin
+   isEnt := false;
+   moves := false;
+   kh := 0;
+   vh := 0;
+   hd := '';
+   if length(ln) >= 5 then
+      if copy(ln, 1, 4) = '*** ' then begin
+         pg := ln[5];
+         sec := '';
+         last := '';
+         shd := '';
+         exit(SnEntry)
+      end;
+   SnSplit(ln, lab, val, bar);
+   if length(lab) + length(val) = 0 then
+      exit(SnEntry);
+   if bar then begin
+      if length(lab) = 0 then begin
+         if length(last) > 0 then lab := concat(last, ' (more)') else lab := '(more)'
+      end
+      else
+         last := lab;
+      hd := lab
+   end
+   else begin
+      n := length(lab);
+      if lab[n] = ':' then begin        { a heading: the values under it belong to it }
+         SnNoNum(lab, sec);
+         SnShort(lab, shd);
+         last := '';
+         exit(SnEntry)
+      end;
+      if length(last) > 0 then hd := concat(last, ' (more)') else hd := shd;
+      SnNoNum(val, lab);                { its key: the line without its numbers }
+      last := ''
+   end;
+   isEnt := true;
+   moves := SnMoves(lab, val);
+   s1 := 1;
+   s2 := 0;
+   one := '  ';
+   one[1] := pg;
+   one[2] := '/';
+   t := one;
+   SnSum(t, s1, s2);
+   SnSum(sec, s1, s2);
+   SnSum(lab, s1, s2);
+   kh := (s2 mod 32749) * 65536 + s1;
+   s1 := 1;
+   s2 := 0;
+   SnSum(val, s1, s2);
+   vh := (s2 mod 32749) * 65536 + s1
+end;
+
+procedure SnName (n : integer; var nm : Str255);
+var d : Str255;
+begin
+   Ti2Dig(n, d);
+   nm := concat('TTL.CONFIG.', d, '.TEXT')
+end;
+
+procedure SnPath {i : integer; var path : TSnPath};
+{ The full name of file i of the list. }
+begin
+   path := '';
+   if (i >= 1) and (i <= snFN) then
+      path := concat(snFVol[i], snFNm[i])
+end;
+
+{------------------------------------------------------------------------}
+{ Save.                                                                  }
+{------------------------------------------------------------------------}
+
+procedure SnHd (k : char; ti : Str255);
+var t : Str255;
+    one : string[1];
+begin
+   one := ' ';
+   one[1] := k;
+   t := concat('*** ', one, '  ', ti);
+   FlPut(t)
+end;
+
+procedure SnSave {var path : pathname; var ok : boolean};
+{ This Lisa as it is now into the file path: every page, technical     }
+{ view, each line whole.                                                 }
+var keep : boolean;
+    t, s1 : Str255;
+    i, n : integer;
+begin
+   ok := false;
+   if not FlMake(path) then
+      exit(SnSave);
+   keep := ttTech;
+   ttTech := true;
+   t := 'Lisa TattleTale configuration file, format 1';
+   FlPut(t);
+   SnHd('0', 'This file');
+   t := concat('Made by:|', ttlVersion);
+   FlPut(t);
+   TiClock(s1);
+   t := concat('Saved:|', s1, ' by the clock of the Lisa');
+   FlPut(t);
+   t := 'Left out:|the Wi-Fi network and the addresses of an ESPFuji';
+   FlPut(t);
+   flSkip := false;
+   flCapOn := true;
+   SnHd('S', 'Summary');
+   PgSum;
+   SnHd('V', 'Volumes');
+   PgVols;
+   SnHd('D', 'Devices');
+   PgDevs;
+   SnHd('M', 'Memory');
+   PgMem;
+   SnHd('P', 'Settings');
+   PgSets;
+   SnHd('R', 'ROMs');
+   PgRom;
+   SnHd('N', 'Network (ESPFuji)');
+   PgNet;
+   SnHd('C', 'Disk contents');
+   PgCat(0);
+   n := tcDsN;
+   for i := 2 to n do
+      PgCat(1);
+   flCapOn := false;
+   ttTech := keep;
+   FlDone(ok)
+end;
+
+procedure SnSaveNew {var ok : boolean};
+{ Save under the first free name TTL.CONFIG.01 .. 99 on this tool's disk. }
+var path : pathname;
+    nm, s1 : Str255;
+    n : integer;
+    isFree : boolean;
+begin
+   ok := false;
+   if length(snVol) = 0 then begin
+      snMsg := 'Not saved: the tool could not find its own disk.';
+      exit(SnSaveNew)
+   end;
+   n := 0;
+   isFree := false;
+   repeat
+      n := n + 1;
+      SnName(n, nm);
+      path := concat(snVol, nm);
+      isFree := not FlIsThere(path)
+   until isFree or (n >= 99);
+   if not isFree then begin
+      snMsg := 'Not saved: TTL.CONFIG.01 to 99 are all in use.  X deletes one.';
+      exit(SnSaveNew)
+   end;
+   SnSave(path, ok);
+   if ok then begin
+      TiNum(flLines, s1);
+      snMsg := concat('Saved as ', nm, ' on this tool''s disk (', s1, ' lines).')
+   end
+   else begin
+      TiNum(flEc, s1);
+      if flEc = 1 then
+         snMsg := 'Not saved: the disk is full.'
+      else
+         snMsg := concat('Not saved: the disk answered OS ', s1, '.  Is it full?  A file takes 20 KB.');
+      FlKill(path)
+   end
+end;
+
+procedure SnNow {var path : pathname; var ok : boolean};
+{ This Lisa as it is now into TTL.NOW.TEXT (for a comparison). }
+begin
+   path := concat(snVol, 'TTL.NOW.TEXT');
+   SnSave(path, ok)
+end;
+
+procedure SnDelete {i : integer};
+var path : pathname;
+    sp : TSnPath;
+begin
+   SnPath(i, sp);
+   path := sp;
+   if length(path) = 0 then
+      exit(SnDelete);
+   flEc := 0;
+   FlKill(path);
+   if flEc = 0 then
+      snMsg := concat('Deleted ', snFNm[i], '.')
+   else
+      snMsg := concat('Could not delete ', snFNm[i], '.')
+end;
+
+{------------------------------------------------------------------------}
+{ The list of saved files.                                               }
+{------------------------------------------------------------------------}
+
+function SnIsCfg (var e : Str255) : boolean;
+{ TRUE: the name starts with TTL.CONFIG. (capitals or not). }
+var key : string[11];
+    i : integer;
+    same : boolean;
+begin
+   key := 'TTL.CONFIG.';
+   same := length(e) > 11;
+   if same then
+      for i := 1 to 11 do
+         if SnUp(e[i]) <> key[i] then same := false;
+   SnIsCfg := same
+end;
+
+procedure SnScan;
+{ Every mounted disk's directory for saved files (RESET_CATALOG,        }
+{ GET_NEXT_ENTRY, as TtlCat TcScan).                                     }
+var path : pathname;
+    prefix, entry : e_name;
+    ec, schEc, guard, i : integer;
+    e : Str255;
+begin
+   snFN := 0;
+   snFMore := 0;
+   for i := 1 to tiDvN do
+      if tiDv[i].dMount and (tiDv[i].dKind = 0) then begin
+         path := concat('-', tiDv[i].dName);
+         prefix := '';
+         entry := '';
+         Sched_Class(schEc, false);
+         RESET_CATALOG(ec, path);
+         Sched_Class(schEc, true);
+         guard := 0;
+         while (ec <= 0) and (guard < 2000) do begin
+            Sched_Class(schEc, false);
+            GET_NEXT_ENTRY(ec, prefix, entry);
+            Sched_Class(schEc, true);
+            if ec <= 0 then begin
+               e := entry;
+               if SnIsCfg(e) then begin
+                  if snFN < snMaxF then begin
+                     snFN := snFN + 1;
+                     snFNm[snFN] := entry;
+                     snFVol[snFN] := concat('-', tiDv[i].dName, '-');
+                     snFDv[snFN] := i
+                  end
+                  else
+                     snFMore := snFMore + 1
+               end
+            end;
+            guard := guard + 1
+         end
+      end
+end;
+
+procedure PgFiles;
+{ Page F: the saved configurations and what can be done with them. }
+var t, s1 : Str255;
+    one : string[1];
+    i : integer;
+begin
+   RpClear;
+   rpTitle := 'Saved configurations';
+   pgCol := 60;
+   TiScan;
+   SnScan;
+   if snFN = 0 then begin
+      t := 'No configuration of a Lisa has been saved on the disks here.';
+      RpAdd(t)
+   end
+   else begin
+      t := 'Saved configurations on the disks here:';
+      RpAdd(t);
+      one := ' ';
+      for i := 1 to snFN do begin
+         one[1] := chr(ord('a') + i - 1);
+         TiWhere(snFDv[i], s1);
+         t := concat('  ', one, '|', snFNm[i], '   on ', s1, '~ (', snFVol[i], ')~');
+         RpAdd(t)
+      end;
+      if snFMore > 0 then begin
+         TiNum(snFMore, s1);
+         t := concat('  and ', s1, ' more (the list holds 10).');
+         RpAdd(t)
+      end
+   end;
+   if snFN <= 2 then begin              { room for the explanation }
+      RpBlank;
+      t := '  W|saves this Lisa as it is now in a new file on this tool''s disk';
+      RpAdd(t);
+      t := '  K|compares two of them, or one of them with this Lisa now (RETURN)';   { REV F }
+      RpAdd(t);
+      t := '  L|shows one     X deletes one';
+      RpAdd(t);
+      RpBlank;
+      t := 'A file holds every page in the technical view and the serial number,';
+      RpAdd(t);
+      t := 'but not the Wi-Fi network or addresses of an ESPFuji.  It is a';
+      RpAdd(t);
+      t := 'Workshop text file: the desktop does not show it as an icon.';
+      RpAdd(t);
+   end;
+   if length(snMsg) > 0 then begin
+      RpBlank;
+      t := snMsg;
+      RpAdd(t)
+   end
+end;
+
+{------------------------------------------------------------------------}
+{ Compare.                                                               }
+{------------------------------------------------------------------------}
+
+procedure SnWr (pre : Str255; var s : Str255);
+{ pre and s as lines of 74 characters at most; later lines start under  }
+{ the first character of s.                                              }
+var rest, pad, out : Str255;
+    room, n, cut, i : integer;
+    first, done : boolean;
+begin
+   rest := s;
+   pad := '';
+   for i := 1 to length(pre) do
+      pad := concat(pad, ' ');
+   room := 74 - length(pre);
+   if room < 20 then room := 20;
+   first := true;
+   done := false;
+   while not done do begin
+      n := length(rest);
+      cut := n;
+      if n > room then begin
+         cut := room;
+         i := room;
+         while (i > room - 25) and (rest[i] <> ' ') do
+            i := i - 1;
+         if i > room - 25 then cut := i
+      end;
+      if first then
+         out := concat(pre, copy(rest, 1, cut))
+      else
+         out := concat(pad, copy(rest, 1, cut));
+      FlPut(out);
+      first := false;
+      if cut >= n then
+         done := true
+      else begin
+         rest := copy(rest, cut + 1, n - cut);
+         SnTrim(rest);
+         if length(rest) = 0 then done := true
+      end
+   end
+end;
+
+procedure SnTag (pg : char; var hd : Str255; var t : Str255);
+{ "[S] Machine" for a value; REV D: a line without a label of its own   }
+{ shows the label or heading it falls under ("[M] Its data segments"). }
+var one : string[1];
+begin
+   one := ' ';
+   one[1] := pg;
+   if length(hd) > 0 then
+      t := concat('[', one, '] ', hd)
+   else
+      t := concat('[', one, ']')
+end;
+
+procedure SnCompare {var pa, pb : pathname; all : boolean; var ok : boolean};
+{ OLD = pa, NEW = pb.  The result goes into TTL.COMPARE.TEXT on this    }
+{ tool's disk (vwPath).  all: keep the lines that change by themselves. }
+var kh, vh, bo : TSnLong;
+    st   : TSnByte;
+    oOf  : array [1..snMaxO] of longint;
+    oPg  : array [1..snMaxO] of char;
+    oHd  : array [1..snMaxO] of string[31];   { REV D: their labels }
+    nA, nO, nOx, nOver, nMov, nChg, nGone, i, e : integer;
+    pg   : char;
+    sec, last, ln, lab, val, lab2, val2, t, s1, s2, s3, shd, hd : Str255;
+    isEnt, moves, found, more, bar, okW : boolean;
+    k, v, at : longint;
+    out  : pathname;
+begin
+   ok := false;
+   snMsg := '';
+
+   { 1: the OLD file into the table }
+   if not FlOpen(1, pa) then begin
+      snMsg := 'The OLD file could not be opened.';
+      exit(SnCompare)
+   end;
+   nA := 0;
+   nOver := 0;
+   nMov := 0;
+   pg := ' ';
+   sec := '';
+   last := '';
+   shd := '';
+   while FlGet(1, ln) do begin
+      SnEntry(ln, pg, sec, last, shd, isEnt, moves, k, v, lab, val, hd);
+      if isEnt then begin
+         if moves and (not all) then
+            nMov := nMov + 1
+         else if nA < snMaxE then begin
+            nA := nA + 1;
+            kh[nA] := k;
+            vh[nA] := v;
+            bo[nA] := 0;
+            st[nA] := 0
+         end
+         else
+            nOver := nOver + 1
+      end
+   end;
+   FlShut(1);
+
+   { 2: the NEW file against it }
+   if not FlOpen(2, pb) then begin
+      snMsg := 'The NEW file could not be opened.';
+      exit(SnCompare)
+   end;
+   nO := 0;
+   nOx := 0;
+   pg := ' ';
+   sec := '';
+   last := '';
+   shd := '';
+   repeat
+      at := FlPos(2);
+      more := FlGet(2, ln);
+      if more then begin
+         SnEntry(ln, pg, sec, last, shd, isEnt, moves, k, v, lab, val, hd);
+         if isEnt then
+            if all or (not moves) then begin
+               i := 1;
+               found := false;
+               while (i <= nA) and (not found) do begin
+                  if st[i] = 0 then
+                     if kh[i] = k then found := true;
+                  if not found then i := i + 1
+               end;
+               if found then begin
+                  bo[i] := at;
+                  if vh[i] = v then st[i] := 1 else st[i] := 2
+               end
+               else if nO < snMaxO then begin
+                  nO := nO + 1;
+                  oOf[nO] := at;
+                  oPg[nO] := pg;
+                  if length(hd) > 31 then oHd[nO] := copy(hd, 1, 31) else oHd[nO] := hd
+               end
+               else
+                  nOx := nOx + 1
+            end
+      end
+   until not more;
+   nChg := 0;
+   nGone := 0;
+   for i := 1 to nA do
+      if st[i] = 2 then nChg := nChg + 1
+      else if st[i] = 0 then nGone := nGone + 1;
+
+   { 3: the result }
+   if all then                          { REV E: each view its own file, so A can switch }
+      out := concat(snVol, 'TTL.COMPALL.TEXT')
+   else
+      out := concat(snVol, 'TTL.COMPARE.TEXT');
+   if not FlMake(out) then begin
+      FlShut(2);
+      snMsg := 'The comparison could not be written to this tool''s disk.';
+      exit(SnCompare)
+   end;
+   t := snNmA;
+   SnWr('OLD:  ', t);
+   t := snNmB;
+   SnWr('NEW:  ', t);
+   TiNum(nChg, s1);
+   TiNum(nGone, s2);
+   TiNum(nO + nOx, s3);
+   t := concat(s1, ' changed,  ', s2, ' only in OLD,  ', s3, ' only in NEW.');
+   FlPut(t);
+   if all then
+      t := 'Every line was compared, also those that change by themselves.'
+   else begin
+      TiNum(nMov, s1);
+      t := concat(s1, ' lines that change by themselves (clock, free space, this process) were left out: A shows them.')
+   end;
+   SnWr('', t);
+   if nOver > 0 then begin
+      TiNum(nOver, s1);
+      t := concat(s1, ' lines at the end of OLD were not compared (the table holds 400).');
+      SnWr('', t)
+   end;
+   t := '';
+   FlPut(t);
+   if nChg + nGone + nO + nOx = 0 then begin
+      t := 'No differences.';
+      FlPut(t)
+   end;
+
+   if nChg + nGone > 0 then
+      if FlOpen(1, pa) then begin
+         e := 0;
+         pg := ' ';
+         sec := '';
+         last := '';
+         shd := '';
+         while FlGet(1, ln) do begin
+            SnEntry(ln, pg, sec, last, shd, isEnt, moves, k, v, lab, val, hd);
+            if isEnt then
+               if (all or (not moves)) and (e < snMaxE) then begin
+                  e := e + 1;
+                  if st[e] <> 1 then begin
+                     SnTag(pg, hd, t);
+                     FlPut(t);
+                     SnWr('     old:  ', val);
+                     if st[e] = 2 then begin
+                        FlSeek(2, bo[e]);
+                        if FlGet(2, t) then begin
+                           SnSplit(t, lab2, val2, bar);
+                           SnWr('     new:  ', val2)
+                        end
+                     end
+                     else begin
+                        t := 'not in NEW';
+                        SnWr('     new:  ', t)
+                     end
+                  end
+               end
+         end;
+         FlShut(1)
+      end;
+
+   if nO > 0 then begin
+      t := '';
+      FlPut(t);
+      t := 'Only in NEW:';
+      FlPut(t);
+      for i := 1 to nO do begin
+         FlSeek(2, oOf[i]);
+         if FlGet(2, t) then begin
+            SnSplit(t, lab2, val2, bar);
+            hd := oHd[i];
+            SnTag(oPg[i], hd, s1);
+            FlPut(s1);
+            SnWr('     new:  ', val2)
+         end
+      end;
+      if nOx > 0 then begin
+         TiNum(nOx, s1);
+         t := concat('and ', s1, ' more only in NEW (the list holds 60).');
+         FlPut(t)
+      end
+   end;
+   FlShut(2);
+   FlDone(okW);
+   if not okW then begin
+      snMsg := 'The comparison could not be written: the disk is full?';
+      exit(SnCompare)
+   end;
+   vwPath := out;
+   ok := true
+end;
+
+{------------------------------------------------------------------------}
+{ The viewer.                                                            }
+{------------------------------------------------------------------------}
+
+procedure VwOpen {var path : pathname; var ok : boolean};
+{ Count the lines of the file and note where every 16th starts. }
+var ln : Str255;
+    at : longint;
+    n : integer;
+    more : boolean;
+begin
+   ok := false;
+   vwN := 0;
+   vwTop := 1;
+   vwPath := path;
+   if not FlOpen(1, path) then
+      exit(VwOpen);
+   n := 0;
+   repeat
+      at := FlPos(1);
+      more := FlGet(1, ln);
+      if more then begin
+         if (n mod vwStep = 0) and (n div vwStep <= vwMaxIx) then
+            vwIx[n div vwStep] := at;
+         n := n + 1
+      end
+   until (not more) or (n >= (vwMaxIx + 1) * vwStep);
+   FlShut(1);
+   vwN := n;
+   ok := true
+end;
+
+procedure VwFill;
+{ The lines vwTop .. vwTop + bodyMax - 1 of the file into the report    }
+{ lines (cut at 78 characters).                                          }
+var ln : Str255;
+    path : pathname;
+    row : StatStr;
+    i, skip : integer;
+    more : boolean;
+begin
+   rpCnt := 0;
+   gxN := 0;
+   rpFrN := 0;
+   pgBoxed := false;
+   pgCol := 230;
+   if vwTop > vwN - bodyMax + 1 then vwTop := vwN - bodyMax + 1;
+   if vwTop < 1 then vwTop := 1;
+   if vwN = 0 then
+      exit(VwFill);
+   path := vwPath;
+   if not FlOpen(1, path) then
+      exit(VwFill);
+   FlSeek(1, vwIx[(vwTop - 1) div vwStep]);
+   skip := (vwTop - 1) mod vwStep;
+   more := true;
+   for i := 1 to skip do
+      if more then more := FlGet(1, ln);
+   i := 0;
+   while more and (i < bodyMax) do begin
+      more := FlGet(1, ln);
+      if more then begin
+         i := i + 1;
+         if length(ln) > 78 then
+            row := concat(copy(ln, 1, 76), '..')
+         else
+            row := ln;
+         rpCnt := rpCnt + 1;
+         rpLine[rpCnt] := row;
+         rpGx[rpCnt] := 0;
+         rpMk[rpCnt] := mkNone;
+         rpBx[rpCnt] := 0;
+         rpBk[rpCnt] := 1;
+         rpFr[rpCnt] := 0
+      end
+   end;
+   FlShut(1)
+end;
+
+end.

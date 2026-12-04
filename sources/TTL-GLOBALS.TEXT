@@ -1,5 +1,8 @@
 unit TtlGlobals;
 
+{ 1.1 REV A 28-Nov-2026  Title 1.1 REV A.  Menu 3 "Saved" (save this Lisa,   }
+{                     the saved ones, compare, show, delete); Help and }
+{                     Version are menus 4 and 5.                       }
 { REV A 17-Nov-2026  First build of Lisa TattleTale (tool 419328), a     }
 {                     TattleTech-style system information tool.  State  }
 {                     and the Filer handshake, cloned from EFD-GLOBALS  }
@@ -55,7 +58,7 @@ uses (*$U UnitStd.obj *)   UnitStd,
      (*$U FilerComm.obj *) FilerComm;
 
 const
-   ttlVersion = 'Lisa TattleTale 1.0';
+   ttlVersion = 'Lisa TattleTale 2.0      ';  { 2.0: padded to the length of '... 2.0 REV B', so the program is the tested one }
 
    winW = 700;                { the window (REV D: full width; was 600) }
    winH = 300;
@@ -107,14 +110,21 @@ const
       miView = 8;             { Plain or Technical/T (REV D) }
       miCat  = 9;             { Disk Contents/C (REV E) }
 
-   mHelp = 3;                 { "Help" }
+   mKeep = 3;                 { "Saved" (1.1) }
+      miSave  = 1;            { Save This Lisa/W }
+      miFiles = 2;            { Saved Configurations/F }
+      miCmp   = 3;            { Compare/K }
+      miShow  = 4;            { Show One/L }
+      miDel   = 5;            { Delete One/X }
+
+   mHelp = 4;                 { "Help" }
       miHelpUse = 1;          { How to Use/? }
 
-   mVer = 4;                  { "Version" }
+   mVer = 5;                  { "Version" }
       miAbout = 1;
 
-   lastBarMenu = 4;
-   lastMenu    = 4;
+   lastBarMenu = 5;
+   lastMenu    = 5;
 
    alertVerNum = 1;
    alrtAbou   = 11;           { the About box }

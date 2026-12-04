@@ -1,4 +1,5 @@
 $EXEC
+${ 1.1A 28-Nov-2026  FILE after GLOBALS, SNAP after CAT.                    }
 ${ REV E 18-Nov-2026  CAT (page C, disk contents) after NET.               }
 ${ REV B 17-Nov-2026  GFX (pictures) and NET (page N) after INFO.          }
 ${ REV A 17-Nov-2026  First build (from EFD-COMP REV A).                    }
@@ -6,16 +7,25 @@ ${==========================================================================}
 ${ TTL-COMP.TEXT -- compile Lisa TattleTale: GLOBALS, INFO, GFX, NET, CAT, MAIN}
 ${==========================================================================}
 F{ilemgr}D{elete}TTL/GLOBALS.OBJ  Y{es}
+        D{elete}TTL/FILE.OBJ  Y{es}
+        D{elete}TTL/ROMRD.OBJ  Y{es}
         D{elete}TTL/INFO.OBJ  Y{es}
         D{elete}TTL/GFX.OBJ  Y{es}
         D{elete}TTL/NET.OBJ  Y{es}
         D{elete}TTL/CAT.OBJ  Y{es}
+        D{elete}TTL/SNAP.OBJ  Y{es}
         D{elete}TTL/MAIN.OBJ  Y{es}
         Q{uit}
 ${                                                                          }
 P{ascal Compile}TTL/GLOBALS.TEXT
 {no listing file - this comment-only line is the [RETURN] answer}
 TTL/GLOBALS.OBJ
+P{ascal Compile}TTL/FILE.TEXT
+{no listing file}
+TTL/FILE.OBJ
+P{ascal Compile}TTL/ROMRD.TEXT
+{no listing file}
+TTL/ROMRD.OBJ
 P{ascal Compile}TTL/INFO.TEXT
 {no listing file}
 TTL/INFO.OBJ
@@ -28,6 +38,9 @@ TTL/NET.OBJ
 P{ascal Compile}TTL/CAT.TEXT
 {no listing file}
 TTL/CAT.OBJ
+P{ascal Compile}TTL/SNAP.TEXT
+{no listing file}
+TTL/SNAP.OBJ
 P{ascal Compile}TTL/MAIN.TEXT
 {no listing file}
 TTL/MAIN.OBJ

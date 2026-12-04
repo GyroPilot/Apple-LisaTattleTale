@@ -1,0 +1,230 @@
+  UNIT TTLROM;              (* Lisa TattleTale's read-only ROM driver *)
+
+      (* REV A  28-Nov-2026  First version.  A driver because a tool or a  *)
+      (* program cannot read I/O space or the ROMs: the system stops it    *)
+      (* with a bus error (27 Nov 2026, LisaEm).  This driver ONLY READS,  *)
+      (* and only these places:                                            *)
+      (*   the I/O ROM version byte      $FCC031, one byte                 *)
+      (*   the CPU board's boot ROM      $FE0000-$FE3FFF, every byte       *)
+      (*   a slot card's ROM             the low-select half of the slot:  *)
+      (*                                 slot n base $FC0001+(n-1)*$4000,  *)
+      (*                                 odd addresses, up to base+$1FFE   *)
+      (* Never the high-select half (a card's registers: reading a VIA     *)
+      (* can clear its interrupt flags).  An EMPTY slot gives a bus error  *)
+      (* (OS source STARASM3 EXISTS_CARD catches it with a handler of its  *)
+      (* own; a driver cannot), so the CALLER must read a slot only when   *)
+      (* CARDS_EQUIPPED reports a card there, and must pass that id in     *)
+      (* ar10[3]: 0 there is refused.  The driver cannot test for a card   *)
+      (* itself; this is the caller's promise, kept visible.               *)
+      (*                                                                   *)
+      (* DEVICE_CONTROL, dversion 1:                                       *)
+      (*   dcode 1  identify: ar10[0] = 'TTLR', ar10[1] = 'ROM ',          *)
+      (*            ar10[2] = REV (1 = A), ar10[3] = calls so far,         *)
+      (*            ar10[4] = requests refused so far                      *)
+      (*   dcode 30 sums over a range, read one byte at a time (the same   *)
+      (*            layout as the ESPFDEMO TESTROM build of 27 Nov).  In:  *)
+      (*            ar10[0] = first address, ar10[1] = how many bytes      *)
+      (*            (1..16384), ar10[2] = distance (1, or 2 in a slot),    *)
+      (*            ar10[3] = for a slot: its CARDS_EQUIPPED id.  Out:     *)
+      (*            ar10[3] = s1 = sum of the bytes, ar10[4] = s2 = sum of *)
+      (*            the running s1, both mod 65536 (additions only),       *)
+      (*            ar10[5..8] = the first four bytes, ar10[9] = the last. *)
+      (*            Outside the places above: error 623, nothing read.     *)
+      (*   any other dcode: error 623                                      *)
+      (* READ_DATA / WRITE_DATA and all other function codes: error 656.   *)
+      (*                                                                   *)
+      (* Rules kept (Device Drivers Manual chapter 6): one unit, blank     *)
+      (* segment only, no globals, state in a GETSPACE block whose address *)
+      (* is in the devrec (cb_addr), no strings, no sets, no WRITELN, no   *)
+      (* multiply or divide.  Names differ in their first 8 characters.    *)
+
+  INTERFACE
+
+    USES
+      (*$Uobject/driverdefs.obj*)
+        driverdefs,
+      (*$Uobject/driversubs.obj*)
+        driversubs;
+
+      function DRIVER (parameters: param_ptr): integer;
+
+  IMPLEMENTATION
+
+    (*$R-*)
+
+    CONST
+      trvers = 1;               (* dversion the caller must send *)
+      trrev = 1;                (* REV A *)
+      trsiga = 1414810706;      (* $54544C52 = 'TTLR' *)
+      trsigb = 1380928800;      (* $524F4D20 = 'ROM ' *)
+      enospace = 610;           (* GETSPACE failed *)
+      ebadparm = 623;           (* dc_rec not valid, or a place not allowed *)
+      enotimpl = 656;           (* function code not implemented *)
+      adiorom = 16564273;       (* $FCC031: the I/O ROM version byte *)
+      adboot = 16646144;        (* $FE0000: the boot ROM *)
+      adboot9 = 16662527;       (* $FE3FFF: its last byte *)
+      adslot1 = 16515073;       (* $FC0001: slot 1, low select, first odd byte *)
+      slotstep = 16384;         (* $4000 more for each slot *)
+      slotlow = 8190;           (* $1FFE: the last odd byte of the low half *)
+      maxn = 16384;
+
+    TYPE
+      trcbptr = ^trcb;
+      trcb = record             (* the Device Control Block *)
+               magic: longint;
+               ncalls: longint;
+               nrefuse: longint;
+             end;
+      trdcptr = ^dc_rec;
+      trbptr = ^int1;
+
+      function TRALLOW (a, n, st, cid: longint): boolean;
+      (* true when the n bytes from a, st apart, all lie in one allowed place *)
+      var
+        last, base, k: longint;
+        ok: boolean;
+      begin
+        ok := false;
+        if (n >= 1) and (n <= maxn) and ((st = 1) or (st = 2)) then
+        begin
+          last := a + (n - 1);
+          if st = 2 then
+            last := last + (n - 1);
+          if (a = adiorom) and (n = 1) then
+            ok := true
+          else if (st = 1) and (a >= adboot) and (last <= adboot9) then
+            ok := true
+          else if (st = 2) and (cid <> 0) then
+          begin
+            base := adslot1;
+            k := 1;
+            while (k <= 3) and (not ok) do
+            begin
+              if (a >= base) and (last <= base + slotlow) then
+                if not odd(a - base) then
+                  ok := true;
+              base := base + slotstep;
+              k := k + 1
+            end
+          end
+        end;
+        TRALLOW := ok
+      end; (*TRALLOW*)
+
+      procedure TRSUM (dcp: trdcptr);
+      (* dcode 30, after TRALLOW said yes *)
+      var
+        a, n, st, s1, s2, v, i: longint;
+        bp: trbptr;
+      begin
+        a := dcp^.ar10[0];
+        n := dcp^.ar10[1];
+        st := dcp^.ar10[2];
+        s1 := 0;
+        s2 := 0;
+        v := 0;
+        i := 0;
+        while i < n do
+        begin
+          bp := pointer(a);
+          v := bp^;
+          if v < 0 then
+            v := v + 256;
+          s1 := s1 + v;
+          if s1 >= 65536 then
+            s1 := s1 - 65536;
+          s2 := s2 + s1;
+          if s2 >= 65536 then
+            s2 := s2 - 65536;
+          if i < 4 then
+            dcp^.ar10[5 + i] := v;
+          a := a + st;
+          i := i + 1
+        end;
+        dcp^.ar10[3] := s1;
+        dcp^.ar10[4] := s2;
+        dcp^.ar10[9] := v
+      end; (*TRSUM*)
+
+      function DRIVER(*parameters: param_ptr): integer*);
+
+      VAR
+        cb: trcbptr;
+        ptrsysg: ^longint;
+        newspace: longint;
+        dcp: trdcptr;
+        prevints: intson_type;
+
+      begin  (*DRIVER*)
+        DRIVER := 0;
+        ptrsysg := pointer(bsysglob);   (*pointer to b_sysglobal_ptr*)
+        cb := pointer(parameters^.configptr^.cb_addr);
+
+        case parameters^.fnctn_code of
+
+        dinit: begin
+          INTSOFF (winints, prevints);
+          if GETSPACE (sizeof(trcb), ptrsysg^, newspace) then
+          begin
+            cb := pointer(newspace);
+            cb^.magic := trsiga;
+            cb^.ncalls := 0;
+            cb^.nrefuse := 0;
+            parameters^.configptr^.cb_addr := newspace
+          end
+          else
+            DRIVER := enospace;
+          INTSON (prevints)
+        end; (*dinit*)
+
+        ddown: begin
+          INTSOFF (winints, prevints);
+          if cb <> nil then
+          begin
+            parameters^.configptr^.cb_addr := ord(nil);
+            RELSPACE (ord(cb), ptrsysg^)
+          end;
+          INTSON (prevints)
+        end; (*ddown*)
+
+        dcontrol: begin
+          dcp := pointer(parameters^.parptr);
+          if (cb = nil) or (dcp^.dversion <> trvers) then
+            DRIVER := ebadparm
+          else
+          begin
+            cb^.ncalls := cb^.ncalls + 1;
+            case dcp^.dcode of
+
+              1: begin  (*identify*)
+                dcp^.ar10[0] := trsiga;
+                dcp^.ar10[1] := trsigb;
+                dcp^.ar10[2] := trrev;
+                dcp^.ar10[3] := cb^.ncalls;
+                dcp^.ar10[4] := cb^.nrefuse
+              end;
+
+              30: begin  (*sums over an allowed range*)
+                if TRALLOW (dcp^.ar10[0], dcp^.ar10[1], dcp^.ar10[2], dcp^.ar10[3]) then
+                  TRSUM (dcp)
+                else
+                begin
+                  cb^.nrefuse := cb^.nrefuse + 1;
+                  DRIVER := ebadparm
+                end
+              end;
+
+              otherwise
+                DRIVER := ebadparm;
+            end  (*case dcode*)
+          end
+        end; (*dcontrol*)
+
+        dinterrupt, dalarms, ddiscon: DRIVER := 0;  (*nothing to do*)
+
+        otherwise
+          DRIVER := enotimpl;
+        end  (*case*)
+      end; (*DRIVER*)
+
+end.

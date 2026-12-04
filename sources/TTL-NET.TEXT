@@ -1,6 +1,10 @@
 unit TtlNet;
 
-{ TTL-NET.TEXT -- Lisa TattleTale  ***  1.0  ***                         }
+{ TTL-NET.TEXT -- Lisa TattleTale  ***  1.1A ***                         }
+{ 1.1 REV A 28-Nov-2026  While a configuration is being saved (TtlFile   }
+{                     flCapOn) the page is two lines: the firmware     }
+{                     version, and that the Wi-Fi is left out (Tim:    }
+{                     "Add the serial number, but not the Wi-Fi").     }
 { 1.0   18-Nov-2026  Release 1.0 = REV G as tested on the 2/10, with the  }
 {                     version, the About text and free space never     }
 {                     below 0.                                         }
@@ -81,6 +85,7 @@ uses (*$U HwInt.obj *)     HwInt,
      (*$U WMlCrs.obj *)    WMLCrs,
      (*$U FilerComm.obj *) FilerComm,
      (*$U TTL/GLOBALS.OBJ *) TtlGlobals,
+     (*$U TTL/FILE.OBJ *)    TtlFile,
      (*$U TTL/INFO.OBJ *)    TtlInfo,
      (*$U TTL/GFX.OBJ *)     TtlGfx;
 
@@ -1266,10 +1271,34 @@ end;
 { N: the network page.                                                   }
 {------------------------------------------------------------------------}
 
+procedure TnLnCap;
+{ 1.1: page N for a saved file: the firmware version only.  No network }
+{ name, no address, nothing that changes by itself.                    }
+var rest, ver, t : Str255;
+begin
+   if tnRcH <> tnOK then begin
+      t := 'ESPFuji:|no answer on this tool''s disk';
+      RpAdd(t);
+      exit(TnLnCap)
+   end;
+   rest := tnTxH;
+   ver := '';
+   if not TnCut(rest, ' up ', ver) then ver := '';
+   if length(ver) = 0 then ver := 'it answered; no version in the answer';
+   t := concat('ESPFuji:|', ver);
+   RpAdd(t);
+   t := 'Wi-Fi:|left out of a saved file';
+   RpAdd(t)
+end;
+
 procedure TnBuild;
 { REV D: the lines of page N from the answers in tnTx* / tnRc*. }
 var t : Str255;
 begin
+   if flCapOn then begin                { 1.1 }
+      TnLnCap;
+      exit(TnBuild)
+   end;
    if tnRcH <> tnOK then begin
       TnLnNone;
       exit(TnBuild)

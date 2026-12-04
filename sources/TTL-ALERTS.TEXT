@@ -5,6 +5,8 @@
 ;  ascend and 1 and 2 are REQUIRED; each section ends with a lone 0.
 ; ==========================================================================
 ;
+; 1.1 REV A -- 28-Nov-2026: menu 3 Saved (W F K L X); Help and Version are 4 and 5;
+;          About says 1.1 REV A, what W and K write, the serial number.
 ; 1.0   -- 18-Nov-2026: About says 1.0; no "A test build."; the author line as LisaSolstice 1.0's.
 ; REV G -- 18-Nov-2026: About says REV G (nothing else changed here).
 ; REV F -- 18-Nov-2026: About says REV F (nothing else changed here).
@@ -34,6 +36,7 @@ Caution
 Cancel
 OK
 
+; 2.0 -- 03-Dec-2026: release (2.0 REV B as tested on Tim's 2/10); About: the ROMs and the helper.
 ; ==== ALERTS ==============================================================
 ;
 1 note alert
@@ -46,17 +49,18 @@ Put your documents away one at a time, or press the on-off button to
 save them all.
 
 11 note alert
-Lisa TattleTale 1.0   (November 2026)^L^L
-Shows what the Office System tells a tool about this Lisa: the machine,
-memory, clock, each disk by where it is connected, what is on each
-disk, devices, slot cards and settings (T shows the OS call behind each
-value), and what the ESPFuji on its ESProFile reports.  It writes
-nothing, except that N writes request pages into the ESPFuji mailbox
-file beside it.  What a tool cannot read (the boot ROM's own test
-results, the names on the desktop) is listed, not guessed.^L^L
+Lisa TattleTale 2.0   (3 December 2026)^L^L
+Shows what the Office System tells a tool about this Lisa: the machine
+and its serial number, memory, clock, each disk by where it is
+connected, what is on each disk, devices, slot cards, settings, the
+ROMs themselves and what the ESPFuji on its ESProFile reports (T shows
+the OS call behind each value).  W saves all of it in a text file on
+this tool's disk (without the Wi-Fi network), F lists, K compares.
+R asks before it puts its 1.5 KB ROM helper on the start-up disk; N
+writes requests into the ESPFuji mailbox file.  Nothing else.^L^L
 Keys: S summary, V volumes, C what is on each disk, D devices, M memory,
-P settings, R boot ROM results, N network, T plain or technical view,
-? help, Q Save & Put Away.  A long page: its key again.^L
+P settings, R ROMs, N network, T plain or technical view,
+W save, F saved ones, K compare, ? help, Q Save & Put Away.^L
 Tool 419328.  T. O'Connor (bmwcyclist), 2026.
 
 0
@@ -83,10 +87,18 @@ Plain or Technical/T
 Disk Contents/C
 
 3
+Saved
+Save This Lisa/W
+Saved Configurations/F
+Compare/K
+Show One/L
+Delete One/X
+
+4
 Help
 How to Use/?
 
-4
+5
 Version
 About Lisa TattleTale
 

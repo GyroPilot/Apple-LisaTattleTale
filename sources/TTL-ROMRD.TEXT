@@ -1,0 +1,407 @@
+unit TtlRomRd;
+
+{ 2.0 REV B 03-Dec-2026  A TTLROM left attached by a crash is taken away   }
+{                         and its channel reused (RrAttach).                }
+{ 2.0 REV A 28-Nov-2026  First version.  The ROM reads of TattleTale 2:  }
+{   through its own read-only driver TTLROM (SYSTEM.CD_TTLROM on the     }
+{   start-up disk, 1,536 bytes).  A tool cannot read I/O space or the    }
+{   ROMs itself (bus error, LisaEm 27 Nov 2026); a driver can.  The      }
+{   driver's bytes are INSIDE this tool (TTL-ROMBIN, made on the PC from }
+{   the built driver), so no second file has to travel beside the tool.  }
+{   The file is written ONLY when the caller says the user agreed        }
+{   (Tim, 28 Nov: "It should ask before making that change"): RrRead(    }
+{   false) never writes; it reports rrState 2 (no helper file) or 5 (an  }
+{   older or foreign file of that name), and the page asks.              }
+
+{ What is written, and only after a yes: the file SYSTEM.CD_TTLROM on    }
+{ the start-up disk, in one piece (SYSTEM.CD_TTLROM.NEW after ALLOCATE   }
+{ contiguous, then renamed: the ESPFuji driver tool's REV J recipe), and }
+{ checked by reading it back.  Nothing else, ever.  The driver itself   }
+{ only reads: the I/O ROM byte, the boot ROM, and the ROM half of a slot }
+{ that CARDS_EQUIPPED reports a card in.                                 }
+
+INTERFACE
+
+uses (*$U UnitStd.obj *)   UnitStd,
+     (*$U UnitHz.obj *)    UnitHz,
+     (*$U Storage.obj *)   Storage,
+     (*$U QuickDraw.obj *) QuickDraw,
+     (*$U SysCall.obj *)   SysCall;
+
+const
+   rrFile   = 'SYSTEM.CD_TTLROM';
+   rrTmpSfx = '.NEW';
+   rrWantRv = 1;              { the driver REV this tool carries (REV A) }
+   rrNoFile = 794;            { the OS loader: driver file not found }
+   rrId     = 100;            { driver id: 1-128 are free for testing }
+
+type
+   rrBufT = record
+               case integer of
+                  0 : (w : array [0..383] of longint);
+                  1 : (b : packed array [0..1535] of 0..255)
+            end;
+   rrFour = array [0..3] of longint;
+
+var
+   rrState : integer;         { 0 not read yet, 1 read, 2 no helper file (ask),     }
+                              { 3 the user said no, 4 failed (rrStep, rrEc), 5 an   }
+                              { older or foreign SYSTEM.CD_TTLROM is there (ask)    }
+   rrStep  : integer;         { where it failed: see RrWhy }
+   rrEc    : integer;
+   rrWrote : integer;         { 0 nothing written, 1 written now, 2 replaced now }
+   rrBoot  : e_name;          { the start-up disk's name }
+   rrRev   : longint;         { the attached driver's REV }
+   rrIo    : longint;         { the I/O ROM version byte }
+   rrBl    : rrFour;          { the boot ROM's last four bytes ($FE3FFC) }
+   rrBf    : rrFour;          { its first four }
+   rrBs1, rrBs2 : longint;    { sums over all 16,384 bytes }
+   rrSEc   : integer;         { CARDS_EQUIPPED's error }
+   rrSlot  : slot_array;      { its answer }
+   rrCOk   : array [1..3] of boolean;    { the card ROM was read }
+   rrCh    : array [1..3] of rrFour;     { id word, word count }
+   rrCv    : array [1..3] of rrFour;     { bytes 2044-2047 (2-port card: version) }
+   rrCs1, rrCs2 : array [1..3] of longint;
+
+procedure RrInit;
+procedure RrRead (mayWrite : boolean);
+procedure RrWhy (var t : Str255);
+
+IMPLEMENTATION
+
+(*$I TTL/ROMBIN.TEXT *)
+
+var
+   rrPosn : cd_position;
+   rrPath : pathname;
+   rrDc   : dctype;
+
+procedure RrInit;
+var i : integer;
+begin
+   rrState := 0;
+   rrStep := 0;
+   rrEc := 0;
+   rrWrote := 0;
+   rrRev := 0;
+   for i := 1 to 3 do
+      rrCOk[i] := false
+end;
+
+procedure RrAsk (code : integer; d0, d1, d2, d3 : longint);
+var k : integer;
+begin
+   for k := 0 to 9 do
+      rrDc.dcdata[k] := 0;
+   rrDc.dcversion := 1;
+   rrDc.dccode := code;
+   rrDc.dcdata[0] := d0;
+   rrDc.dcdata[1] := d1;
+   rrDc.dcdata[2] := d2;
+   rrDc.dcdata[3] := d3;
+   DEVICE_CONTROL(rrEc, rrPath, rrDc)
+end;
+
+procedure RrSum (a, n, st, cid : longint; var s1, s2 : longint; var f : rrFour);
+var k : integer;
+begin
+   RrAsk(30, a, n, st, cid);
+   s1 := rrDc.dcdata[3];
+   s2 := rrDc.dcdata[4];
+   for k := 0 to 3 do
+      f[k] := rrDc.dcdata[5 + k]
+end;
+
+function RrAttach : integer;
+{ The first free console channel from 3 up; CDMAKE there.  The answer is }
+{ CDMAKE's error (794 = no SYSTEM.CD_TTLROM on the start-up disk), or 1  }
+{ when no channel is free.                                               }
+var ch, ec, ec2, fr : integer;
+    seen, mk : cd_infobuf;
+    digit : string[1];
+    nm : e_name;
+begin
+   fr := 0;
+   for ch := 3 to 7 do begin
+      rrPosn.slot := cd_console;  rrPosn.chan := ch;  rrPosn.dev := 0;
+      seen.cd_driverid := 0;
+      seen.cd_drvrname := '';
+      CDINFO(ec, rrPosn, seen);
+      if ec = 751 then begin
+         if fr = 0 then fr := ch
+      end
+      else if (ec <= 0) and (seen.cd_driverid = rrId) then begin
+         { 2.0 REV B: a TTLROM left attached (the tool died before RrDetach): }
+         { take it away and use its channel, so no second one is made.        }
+         CDKILL(ec2, rrPosn);
+         if (ec2 <= 0) and (fr = 0) then fr := ch
+      end
+   end;
+   if fr = 0 then begin
+      RrAttach := 1;
+      exit(RrAttach)
+   end;
+   rrPosn.slot := cd_console;  rrPosn.chan := fr;  rrPosn.dev := 0;
+   digit := '0';
+   digit[1] := chr(ord('0') + fr);
+   nm := concat('#15#', digit);
+   rrPath := concat('-', nm);
+   mk.cd_driverid := rrId;
+   mk.cd_perm := false;
+   mk.cd_drvrname := 'TTLROM';
+   mk.cd_devt := seqdev;
+   CDMAKE(ec, rrPosn, mk);
+   RrAttach := ec
+end;
+
+procedure RrDetach;
+var ec : integer;
+begin
+   CDKILL(ec, rrPosn)
+end;
+
+function RrSumB (var rb : rrBufT; n : integer; var s2 : longint) : longint;
+var i : integer;
+    s1 : longint;
+begin
+   s1 := 0;
+   s2 := 0;
+   for i := 0 to n - 1 do begin
+      s1 := s1 + rb.b[i];
+      if s1 >= 65536 then s1 := s1 - 65536;
+      s2 := s2 + s1;
+      if s2 >= 65536 then s2 := s2 - 65536
+   end;
+   RrSumB := s1
+end;
+
+procedure RrWrite (repl : boolean);
+{ Write the driver file from the bytes inside this tool.  rrStep 0 =     }
+{ done and checked; otherwise where it stopped (RrWhy).  The old file is }
+{ touched only after the new one is complete and checked.                }
+var rb, rk : rrBufT;
+    dst, tmp : pathname;
+    nm : e_name;
+    rd, e2, schedErr, k : integer;
+    len, s1, s2, c1, c2, got, wrote, pgs, gotPg : longint;
+    bad : boolean;
+begin
+   rrStep := 0;
+   RbFill(rb, len, s1, s2);
+   c1 := RrSumB(rb, 1536, c2);
+   if (len <> 1536) or (c1 <> s1) or (c2 <> s2) then begin
+      rrStep := 20;                     { the copy inside the tool is not right }
+      exit(RrWrite)
+   end;
+   dst := concat('-', rrBoot);
+   dst := concat(dst, concat('-', rrFile));
+   tmp := concat(dst, rrTmpSfx);
+   Sched_Class(schedErr, false);
+   MAKE_FILE(rrEc, tmp, 0);
+   if rrEc = 890 then begin             { left by an earlier try: start over }
+      KILL_OBJECT(e2, tmp);
+      MAKE_FILE(rrEc, tmp, 0)
+   end;
+   Sched_Class(schedErr, true);
+   if rrEc > 0 then begin
+      rrStep := 21;
+      exit(RrWrite)
+   end;
+   Sched_Class(schedErr, false);
+   OPEN(rrEc, tmp, rd, [DWrite]);
+   Sched_Class(schedErr, true);
+   if rrEc > 0 then begin
+      rrStep := 22;
+      Sched_Class(schedErr, false);
+      KILL_OBJECT(e2, tmp);
+      Sched_Class(schedErr, true);
+      exit(RrWrite)
+   end;
+   pgs := 3;
+   gotPg := 0;
+   Sched_Class(schedErr, false);
+   ALLOCATE(rrEc, rd, true, pgs, gotPg);
+   Sched_Class(schedErr, true);
+   if (rrEc > 0) or (gotPg < pgs) then begin
+      rrStep := 23;                     { not 3 pages in one run: the disk is too full }
+      if rrEc < 0 then rrEc := 0;
+      Sched_Class(schedErr, false);
+      CLOSE_OBJECT(e2, rd);
+      KILL_OBJECT(e2, tmp);
+      Sched_Class(schedErr, true);
+      exit(RrWrite)
+   end;
+   rrEc := 0;
+   bad := false;
+   k := 0;
+   while (k < 3) and (not bad) do begin
+      Sched_Class(schedErr, false);
+      WRITE_DATA(rrEc, rd, ord4(@rb.w[k * 128]), 512, wrote, sequential, 0);
+      Sched_Class(schedErr, true);
+      if (rrEc > 0) or (wrote <> 512) then begin
+         rrStep := 24;
+         bad := true
+      end;
+      k := k + 1
+   end;
+   Sched_Class(schedErr, false);
+   if not bad then TRUNCATE(e2, rd);
+   CLOSE_OBJECT(e2, rd);
+   if bad then KILL_OBJECT(e2, tmp);
+   Sched_Class(schedErr, true);
+   if bad then exit(RrWrite);
+   { read it back: the same 1,536 bytes, or the file goes }
+   for k := 0 to 383 do rk.w[k] := 0;
+   Sched_Class(schedErr, false);
+   OPEN(rrEc, tmp, rd, [DRead]);
+   if rrEc <= 0 then begin
+      got := 0;
+      READ_DATA(rrEc, rd, ord4(@rk.w[0]), 1536, got, sequential, 0);
+      if (rrEc = 848) or (rrEc = 956) then rrEc := 0;
+      CLOSE_OBJECT(e2, rd)
+   end;
+   Sched_Class(schedErr, true);
+   c1 := RrSumB(rk, 1536, c2);
+   if (rrEc > 0) or (got <> 1536) or (c1 <> s1) or (c2 <> s2) then begin
+      rrStep := 25;
+      Sched_Class(schedErr, false);
+      KILL_OBJECT(e2, tmp);
+      Sched_Class(schedErr, true);
+      exit(RrWrite)
+   end;
+   { the old file goes, the new one takes its name }
+   Sched_Class(schedErr, false);
+   rrEc := 0;
+   if repl then begin
+      KILL_OBJECT(rrEc, dst);
+      if rrEc = 948 then rrEc := 0      { not there after all: fine }
+   end;
+   if rrEc > 0 then
+      rrStep := 26
+   else begin
+      nm := rrFile;
+      RENAME_ENTRY(rrEc, tmp, nm);
+      if rrEc > 0 then rrStep := 27
+   end;
+   Sched_Class(schedErr, true)
+end;
+
+function RrIdent : integer;
+{ dcode 1 of the attached driver.  This call LOADS the driver: the OS    }
+{ answers a missing file here, not at CDMAKE (ESPFuji driver tool REV D, }
+{ 8 Nov).  0 = ours, at least the REV we carry; 1 = another driver or an }
+{ older one; otherwise the OS error (794 no file, 793 unreadable file).  }
+begin
+   RrAsk(1, 0, 0, 0, 0);
+   rrRev := rrDc.dcdata[2];
+   if rrEc > 0 then
+      RrIdent := rrEc
+   else if (rrDc.dcdata[0] = 1414810706) and (rrDc.dcdata[1] = 1380928800) and
+           (rrRev >= rrWantRv) then
+      RrIdent := 0
+   else
+      RrIdent := 1
+end;
+
+procedure RrReads;
+{ Attached and ours: every read, then the driver taken out. }
+var i : integer;
+    nl, base, d : longint;
+    f : rrFour;
+begin
+   RrSum($FCC031, 1, 1, 0, d, d, f);
+   rrIo := f[0];
+   RrSum($FE3FFC, 4, 1, 0, d, d, rrBl);
+   RrSum($FE0000, 16384, 1, 0, rrBs1, rrBs2, rrBf);
+   if rrEc > 0 then begin
+      rrStep := 30;
+      exit(RrReads)
+   end;
+   CARDS_EQUIPPED(rrSEc, rrSlot);
+   if rrSEc <= 0 then
+      for i := 1 to 3 do
+         if rrSlot[i] <> 0 then begin
+            nl := i - 1;                { longint: 2 * $4000 does not fit an integer }
+            base := $FC0001 + nl * 16384;
+            RrSum(base, 4, 2, rrSlot[i], d, d, rrCh[i]);
+            RrSum(base + 4088, 4, 2, rrSlot[i], d, d, rrCv[i]);
+            RrSum(base, 2048, 2, rrSlot[i], rrCs1[i], rrCs2[i], f);
+            rrCOk[i] := rrEc <= 0
+         end
+end;
+
+procedure RrRead {mayWrite : boolean};
+{ Attach, identify (this loads the driver), read, take it out.  Writes  }
+{ the helper file only when mayWrite: when it is missing (794) or not   }
+{ ours, older or unreadable (1, 793).                                    }
+var ec, k, schedErr : integer;
+begin
+   RrInit;
+   rrState := 4;
+   Sched_Class(schedErr, false);
+   OSBOOTVOL(ec, rrBoot);
+   Sched_Class(schedErr, true);
+   if ec > 0 then begin
+      rrStep := 1;
+      rrEc := ec;
+      exit(RrRead)
+   end;
+   ec := RrAttach;
+   if ec > 0 then begin
+      rrStep := 2;
+      rrEc := ec;
+      exit(RrRead)
+   end;
+   k := RrIdent;
+   if k <> 0 then begin
+      RrDetach;
+      if (k <> rrNoFile) and (k <> 1) and (k <> 793) then begin
+         rrStep := 2;                   { another loader error: say it }
+         rrEc := k;
+         exit(RrRead)
+      end;
+      if not mayWrite then begin
+         if k = rrNoFile then rrState := 2 else rrState := 5;
+         rrEc := 0;
+         exit(RrRead)
+      end;
+      RrWrite(k <> rrNoFile);
+      if rrStep > 0 then exit(RrRead);
+      if k = rrNoFile then rrWrote := 1 else rrWrote := 2;
+      ec := RrAttach;
+      if ec > 0 then begin
+         rrStep := 2;
+         rrEc := ec;
+         exit(RrRead)
+      end;
+      k := RrIdent;
+      if k <> 0 then begin
+         RrDetach;
+         rrStep := 3;
+         if k > 1 then rrEc := k;
+         exit(RrRead)
+      end
+   end;
+   RrReads;
+   RrDetach;
+   if rrStep = 0 then rrState := 1
+end;
+
+procedure RrWhy {var t : Str255};
+{ Where a failed read stopped, in words (the caller adds rrEc). }
+begin
+   if rrStep = 1 then t := 'the OS did not name the start-up disk'
+   else if rrStep = 2 then t := 'the helper could not be attached'
+   else if rrStep = 3 then t := 'the helper on the start-up disk is not this tool''s'
+   else if rrStep = 20 then t := 'the copy of the helper inside the tool is damaged'
+   else if (rrStep = 21) or (rrStep = 22) then t := 'the helper file could not be made (disk locked?)'
+   else if rrStep = 23 then t := 'the start-up disk has no room for 3 pages in a row'
+   else if rrStep = 24 then t := 'writing the helper file failed'
+   else if rrStep = 25 then t := 'the helper file read back wrong, so it was removed'
+   else if rrStep = 26 then t := 'the old helper file could not be removed'
+   else if rrStep = 27 then t := 'the new helper file could not be renamed'
+   else if rrStep = 30 then t := 'the helper did not answer'
+   else t := 'it stopped'
+end;
+
+end.

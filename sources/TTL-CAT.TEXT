@@ -1,6 +1,8 @@
 unit TtlCat;
 
-{ TTL-CAT.TEXT -- Lisa TattleTale  ***  1.0  ***                         }
+{ TTL-CAT.TEXT -- Lisa TattleTale  ***  1.1A ***                         }
+{ 1.1 REV A 28-Nov-2026  While a configuration is being saved the page   }
+{                     limit does not cut the lists (TcRoom).           }
 { 1.0   18-Nov-2026  Release 1.0 = REV G as tested on the 2/10, with the  }
 {                     version, the About text and free space never     }
 {                     below 0.                                         }
@@ -58,6 +60,7 @@ uses (*$U HwInt.obj *)     HwInt,
      (*$U WMlCrs.obj *)    WMLCrs,
      (*$U FilerComm.obj *) FilerComm,
      (*$U TTL/GLOBALS.OBJ *) TtlGlobals,
+     (*$U TTL/FILE.OBJ *)    TtlFile,
      (*$U TTL/INFO.OBJ *)    TtlInfo;
 
 const
@@ -500,7 +503,7 @@ end;
 function TcRoom (reserve : integer) : boolean;
 { Is there room for one more line, keeping reserve lines for later?  }
 begin
-   TcRoom := rpCnt < maxRp - reserve
+   TcRoom := (rpCnt < maxRp - reserve) or flCapOn     { 1.1: a saved file takes every line }
 end;
 
 procedure TcTools;

@@ -3,7 +3,9 @@
 A system information tool for the Apple Lisa Office System, in the spirit of TattleTech: what the Office System
 tells a tool about the Lisa it runs on. The machine and its memory, each disk by where it is connected (built-in
 hard disk, floppy, a slot card's port), what is on each disk, the devices and slot cards, parameter memory and the
-hardware settings, what the boot ROM tests, and what an ESPFuji ESProFile reports about itself and its Wi-Fi.
+hardware settings, the ROMs themselves (boot ROM, I/O board ROM, each slot card's ROM, matched to the public dumps),
+and what an ESPFuji ESProFile reports about itself and its Wi-Fi. Version 2.0 adds the ROM page, saving and comparing
+configurations, a scroll bar and the serial number.
 
 **As debuted and seen on David Greelish's ClassicComputingMedia channel**, where Lisa TattleTale was first
 announced (YouTube, 25 November 2026): [watch the interview](https://youtu.be/CVZXU_ZMdVE); TattleTale
@@ -27,9 +29,12 @@ press its key again for the next part; the "Its key again: next part." line blin
 | D | devices the OS lists, and the slot cards by name |
 | M | memory: total, this tool's process, its data segments |
 | P | settings: parameter memory (read only) and the hardware library |
-| R | what the boot ROM tests, and what a tool can and cannot see of it |
+| R | the ROMs: boot ROM version and checksum, the I/O board ROM, each slot card's ROM, each compared with the public dumps (through a small helper, see below) |
 | N | network: the ESPFuji on this tool's ESProFile (firmware, Wi-Fi, clocks, activity) |
 | T | plain or technical view |
+| W | save this Lisa's configuration in a text file on the tool's disk |
+| F | the saved files (L shows one, X deletes one) |
+| K | compare two saved files, or one with this Lisa now (RETURN) |
 | ? | help; Q Save & Put Away |
 
 ## Features
@@ -43,7 +48,8 @@ press its key again for the next part; the "Its key again: next part." line blin
   again), and the "next part" line blinks while more follow.
 - Small pictures beside the text: a memory bar, a used/free bar per disk, the three slots as boxes, a Wi-Fi fan lit
   by the signal, an ESP32 memory bar, a disk glyph, check marks and warning triangles.
-- Read only, except the status requests of page N. What a tool cannot read is said on the page, not guessed.
+- Writes only what is listed under "What it writes" below. What a tool cannot read is said on the page, not guessed.
+- A scroll bar on long pages; questions are shown as a black bar on the foot line.
 - Help page, About box, Set Aside, Save & Put Away.
 
 **S: summary**
@@ -91,8 +97,14 @@ press its key again for the next part; the "Its key again: next part." line blin
 - The hardware library now: contrast, dim level, speaker volume, seconds until the screen dims, key repeat timing,
   screen size in pixels, keyboard ID and legends, millisecond timer.
 
-**R: boot ROM**
-- Plain view: what the boot ROM tests at power-on, what a tool can see of it and what it cannot.
+**R: the ROMs (2.0)**
+- One box per ROM: the boot ROM's version (B, C, D, F, H, 3A) and whether its checksum word is the standard one, and
+  all 16,384 bytes compared with the public dumps; the I/O board ROM's ID byte (2/10 family, 2/5, Twiggy); each slot
+  card's ROM, its version (2-port card: 1.00 ...) and the public dump it matches. The numbers (two sums over every
+  byte) are in the technical view and in a saved file.
+- A tool cannot read the ROMs itself (bus error); a driver can. The first time, page R asks before it puts its
+  1,536-byte read-only helper, SYSTEM.CD_TTLROM, on the start-up disk (Y / N); N leaves the disk alone.
+- Also: what the boot ROM tests at power-on, what a tool can see of it and what it cannot.
 - Technical view: every item of the ROM's result area ($180-$2AF) by address, each with what the OS gives instead,
   if anything (from Apple's boot ROM source, revision 2H).
 
@@ -110,18 +122,31 @@ press its key again for the next part; the "Its key again: next part." line blin
   missing, or nothing answered in time. Both mailbox file names are found ("ESPFuji Mailbox" and the older
   MAILBOX.DATA).
 
+**W, F, K: saved configurations (2.0)**
+- W saves every page in the technical view, and the serial number, as a Workshop text file TTL.CONFIG.nn.TEXT on the
+  tool's disk (not the Wi-Fi network or ESPFuji's addresses). F lists the saved files on every disk; L shows one with
+  a scroll bar; X deletes one.
+- K compares two saved files, or one with this Lisa as it is now (RETURN): changed lines, lines only in the old one,
+  lines only in the new one. Lines that change by themselves (clock, free space, this process) are left out unless
+  you press A.
+
 ## What it writes
 
-Nothing, except that **N** writes request pages into the ESPFuji mailbox file beside the tool (status requests
-only: HELLO, WIFI, CLOCK, STATUS, TRACE; never SCAN, OPEN or READ). Disks, their desktop catalogs and parameter
-memory are only read.
+- **W** writes the saved files on the tool's disk; **X** deletes one.
+- **R** puts the 1,536-byte read-only helper SYSTEM.CD_TTLROM on the start-up disk, only after Y. Its bytes are inside
+  the tool, so nothing has to travel beside it. It reads only the I/O ROM byte, the boot ROM, and the ROM half of each
+  slot that has a card.
+- **N** writes request pages into the ESPFuji mailbox file beside the tool (status requests only: HELLO, WIFI, CLOCK,
+  STATUS, TRACE; never SCAN, OPEN or READ).
+
+Disks, their desktop catalogs and parameter memory are only read.
 
 ## What it cannot show (and says so)
 
 - **The names on the desktop.** The Desktop Manager keeps each disk's desktop catalog open privately; the OS refuses
   any other program (OPEN 873). Disks are named by where they are connected, and by their volume names.
-- **The boot ROM's own test results** ($180-$2AF) and the serial number: a tool runs in user mode. A later version
-  may read them through the ESPFuji driver.
+- **The boot ROM's own test results** in low memory ($180-$2AF): not read yet. A later version may read them with
+  the same helper as page R. (The serial number is shown since 2.0: the OS gives it to any tool.)
 - **Slot card flag bits** (bootable, status program, icon, test card): CARDS_EQUIPPED gives a tool only the low 12
   bits of a card's ID. Cards are named from Apple's "I/O slot cards" sheet of 28 July 1984 (1 AppleNet, 2 2-Port,
   3 ProFile, 4 4-Port, 5 Priam) and ID 27 ($1B) as the Sun Remarketing SCSI card (LisaList2, 2025).
@@ -130,10 +155,13 @@ memory are only read.
 
 ## Building
 
-Copy `sources/TTL-*.TEXT` to the Lisa as TTL/<name>.TEXT (TTL-MAIN.TEXT -> TTL/MAIN.TEXT and so on) and
+Copy `sources/TTL-*.TEXT` to the Lisa as TTL/<name>.TEXT (TTL-MAIN.TEXT -> TTL/MAIN.TEXT and so on;
+TTL-ROMBIN.TEXT holds the helper driver's bytes, made from its source in `helper/`) and
 `icon/TTLICONA.BIN` as TTL/ICON.BIN, then `R <TTL/MAKE` (compile, link, put the files in place as tool 419328,
 compile the phrase file) and `R <TTL/INSTALL`.
 
-Tested on a Lisa 2/10 with two ESProFiles (ESPFuji 1.1.1) and an Apple Parallel 2-Port card, and in LisaEm.
+Tested on a Lisa 2/10 with two ESProFiles and an Apple Parallel 2-Port card (1.0: 18 Nov 2026; 2.0: 3 Dec 2026, page
+R read boot ROM H and the card's ROM 1.00, both the same as the public dumps), and in LisaEm. The Workshop 3.0 build
+of 2.0 is byte-identical to the PC cross-compiler build.
 
 MIT licence. Tim O'Connor (bmwcyclist / GyroPilot), 2026.

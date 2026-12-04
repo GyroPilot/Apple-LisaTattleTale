@@ -1,4 +1,5 @@
 $EXEC
+${ 1.1A 28-Nov-2026  FILE and SNAP added.                                  }
 ${ REV E 18-Nov-2026  CAT added.                                          }
 ${ REV B 17-Nov-2026  GFX and NET added.                                   }
 ${ REV A 17-Nov-2026  First build (from EFD-LINK REV A).                    }
@@ -12,10 +13,13 @@ F{ilemgr}D{elete}TTL/TTL.OBJ  Y{es}
 ${                                                                          }
 L{inker}TTL/MAIN.OBJ
 TTL/GLOBALS.OBJ
+TTL/FILE.OBJ
+TTL/ROMRD.OBJ
 TTL/INFO.OBJ
 TTL/GFX.OBJ
 TTL/NET.OBJ
 TTL/CAT.OBJ
+TTL/SNAP.OBJ
 IOSPASLIB.OBJ
 SYS1LIB.OBJ
 SYS2LIB.OBJ

@@ -1,6 +1,27 @@
 program TattleTale;
 
-{ TTL-MAIN.TEXT -- Lisa TattleTale  ***  1.0  ***                        }
+{ TTL-MAIN.TEXT -- Lisa TattleTale  ***  1.1B ***                        }
+{ 2.0       03-Dec-2026  RELEASE: 2.0 REV B as tested on Tim's Lisa 2/10   }
+{                        (page R: boot ROM H, card ROM 1.00 = the dumps).  }
+{ 2.0 REV B 03-Dec-2026  REV F + the ROM page of 2.0 REV A (TtlRomRd).      }
+{ 1.1 REV F 01-Dec-2026  Tim: "make the 'compare to this lisa' more     }
+{                     intuitive", "consider making the choice line     }
+{                     inverse".  K: the second question names the OLD  }
+{                     file and takes RETURN for this Lisa now (. too); }
+{                     a question that waits is a black bar, white text.}
+{ 1.1 REV B 28-Nov-2026  Tim: "Can we do our first scrolling window?"    }
+{                     The viewer has a vertical scroll bar (Apple's    }
+{                     WmlSb, in SYS1LIB): SbDraw, SbClick.  DrawShow   }
+{                     keeps out of its strip while the viewer is up.   }
+{ 1.1 REV A 28-Nov-2026  Tim: "save configurations as a file ... and     }
+{                     compare one configuration to another".  W saves  }
+{                     this Lisa (TtlSnap), F lists the saved ones, K   }
+{                     compares two (or one with this Lisa now), L      }
+{                     shows one, X deletes one.  A saved file or a     }
+{                     comparison is shown by the viewer (ShowView):    }
+{                     SPACE next, B back.  A question (which file?)    }
+{                     sits on the foot line (ftAsk) and takes the next }
+{                     key.  The serial number is on page S.            }
 { 1.0   18-Nov-2026  Release 1.0 = REV G as tested on the 2/10, with the  }
 {                     version, the About text and free space never     }
 {                     below 0.                                         }
@@ -75,15 +96,26 @@ uses (*$U HwInt.obj *)     HwInt,
      (*$U AlertMgr.obj *)  AlertMgr,
      (*$U WMLstd.obj *)    WMLstd,
      (*$U WMlCrs.obj *)    WMLCrs,
+     (*$U WMlsb.obj *)     WMLSb,
      (*$U FilerComm.obj *) FilerComm,
      (*$U TTL/GLOBALS.OBJ *) TtlGlobals,
+     (*$U TTL/FILE.OBJ *)    TtlFile,
+     (*$U TTL/ROMRD.OBJ *)   TtlRomRd,
      (*$U TTL/INFO.OBJ *)    TtlInfo,
      (*$U TTL/GFX.OBJ *)     TtlGfx,
      (*$U TTL/NET.OBJ *)     TtlNet,
-     (*$U TTL/CAT.OBJ *)     TtlCat;
+     (*$U TTL/CAT.OBJ *)     TtlCat,
+     (*$U TTL/SNAP.OBJ *)    TtlSnap;
 
 var
    termErr : integer;
+   ftAsk   : StatStr;         { 1.1: the question on the foot line, '' = none }
+   ignoreBefore : longint;    { REV E: keys pressed before this (Timer div 10) are dropped }
+   cmpPa, cmpPb : pathname;   { REV E: the two files of the comparison on show }
+   cmpHaveC, cmpHaveA : boolean;  { REV E: its changed-only / all-lines view is made }
+   sbList  : TSbList;         { 1.1 REV B: the scroll bar list of this tool }
+   hsbV    : THSb;            { ... and its one bar, the viewer's }
+   sbAct   : boolean;         { the window is the active one }
 
 {------------------------------------------------------------------------}
 { The three required callbacks.                                          }
@@ -161,6 +193,42 @@ begin
    else BxCol := 100
 end;
 
+procedure SbBox (var r : Rect);
+{ 1.1 REV B: the bar's rectangle: the right 24 pixels of the window, one }
+{ pixel out over its frame (WmlSb FlushRects, without the grow box).     }
+begin
+   with myWindow^.portRect do
+      SetRect(r, right + 1 - dhSbox, top - 1, right + 1, bottom + 1)
+end;
+
+procedure SbDraw;
+{ 1.1 REV B: the viewer's scroll bar with its thumb where vwTop is.  A   }
+{ file of one screen has a bar without arrows; an inactive window an    }
+{ empty strip.  Nothing when the viewer is not on show.                 }
+var r : Rect;
+    c : longint;
+begin
+   if (myWindow = nil) or (not vwOn) then
+      exit(SbDraw);
+   SetPort(myWindow);
+   ClipRect(myWindow^.portRect);
+   SbBox(r);
+   SetSbRect(hsbV, r);
+   if vwN > bodyMax then begin
+      SetSbIcons(hsbV, [iconArwA, iconPagA, iconThumb, iconPagB, iconArwB]);
+      c := (ord4(vwTop - 1) * 1000) div (vwN - bodyMax);
+      if c < 0 then c := 0;
+      if c > 1000 then c := 1000;
+      SetThumb(hsbV, c)
+   end
+   else
+      SetSbIcons(hsbV, []);
+   if sbAct then
+      PaintSb(hsbV)
+   else
+      EraseSb(hsbV)
+end;
+
 procedure DrawShow;
 { Repaint the whole pane.  ClipRect after SetPort: InstallTool's        }
 { default rectangle is smaller than our window (LOS note 76).  REV D:   }
@@ -171,13 +239,19 @@ procedure DrawShow;
 var fi : FontInfo;
     i, x, g, k, p, n, top : integer;
     a, b : Str255;
+    cr   : Rect;
+    qr   : Rect;                      { REV F: the bar of a waiting question }
+    qInv : boolean;
 begin
    if myWindow = nil then
       exit(DrawShow);
    ftInv := false;                      { REV F: everything is drawn anew, in normal video }
    SetPort(myWindow);
-   ClipRect(myWindow^.portRect);
-   EraseRect(myWindow^.portRect);
+   cr := myWindow^.portRect;
+   if vwOn then                         { 1.1 REV B: not into the scroll bar's strip }
+      cr.right := cr.right - dhSbox;
+   ClipRect(cr);
+   EraseRect(cr);
    GetFontInfo(fi);
    if pgBoxed then
       for k := 1 to 4 do
@@ -218,6 +292,15 @@ begin
          if p < n then b := copy(a, p + 1, n - p);
          if p > 1 then a := copy(a, 1, p - 1) else a := ''
       end;
+      { REV F (Tim): a question that waits for its answer is inverse: a black   }
+      { bar the width of the window, the text in srcXor = white (FootDraw's way). }
+      qInv := (lnRow[i] = bodyMax + 3) and (snAsk <> saNone) and (length(ftAsk) > 0);
+      if qInv then begin
+         SetRect(qr, 6, top, cr.right - 6, top + lineHt);
+         PenNormal;
+         PaintRect(qr);
+         TextMode(srcXor)
+      end;
       if length(a) > 0 then begin
          MoveTo(x, top + fi.ascent);
          DrawString(a);
@@ -230,13 +313,16 @@ begin
          if lnCx[i] > x then x := lnCx[i];
          MoveTo(x, top + fi.ascent);
          DrawString(b)
-      end
+      end;
+      if qInv then
+         TextMode(srcOr)                { REV F }
    end;
    for i := 1 to statCnt do begin
       g := lnGx[i];
       if (g >= 1) and (g <= gxN) then
          GxDraw(g, lnX[i] - gxTx[g], 6 + (lnRow[i] - 1) * lineHt)
-   end
+   end;
+   SbDraw                               { 1.1 REV B }
 end;
 
 procedure FootDraw (inv : boolean);
@@ -448,13 +534,17 @@ begin
       row := 'Its key again: next disk.   S V C D M P R N pages   T view   ? help   Q away'
    else if nPart > 1 then
       row := 'Its key again: back to part 1.  S V C D M P R N pages   T view   ? help   Q away'
+   else if pgKey = 'F' then             { 1.1 }
+      row := 'W save   K compare   L show   X delete   S V C D M P R N pages   ? help   Q away'
    else
-      row := 'S summary V volumes C contents D devices M memory P settings R ROM N net T ? Q';
+      row := 'S V C D M P R N pages   W save   F saved   K compare   T view   ? help   Q away';
+   if length(ftAsk) > 0 then            { 1.1: a question takes the foot line }
+      row := ftAsk;
    AddLine(row);
    lnRow[statCnt] := bodyMax + 3;       { the key line is always row 17 }
    quiet := false;
    DrawShow;
-   ftBlink := (nPart > 1) and (part < nPart);    { REV F: more parts follow: blink }
+   ftBlink := (nPart > 1) and (part < nPart) and (length(ftAsk) = 0);    { REV F: more parts follow: blink }
    ftInv := false;
    ftAt := Timer + 500
 end;
@@ -476,6 +566,8 @@ begin
    DrawShow
 end;
 
+procedure Ask (what : integer); forward;     { 2.0: ShowPage asks before page R writes }
+
 procedure ShowPage (k : char);
 { Build page k fresh from the OS, or, when k is the page on show and   }
 { it has more parts, move to its next part.  REV B: page N, after its  }
@@ -484,6 +576,7 @@ procedure ShowPage (k : char);
 { shows the next disk.                                                  }
 var again, onC : boolean;
 begin
+   vwOn := false;                       { 1.1: a page takes the viewer's place }
    again := (k = pgKey) and (ptN > 1) and (not pgBoxed);
    if again and ((k = 'N') or (k = 'C')) then
       if pgPart >= ptN then again := false;
@@ -508,9 +601,12 @@ begin
       else if k = 'M' then PgMem
       else if k = 'P' then PgSets
       else if k = 'R' then PgRom
+      else if k = 'F' then PgFiles      { 1.1 }
       else PgHelp
    end;
-   ShowPart
+   ShowPart;
+   if (pgKey = 'R') and ((rrState = 2) or (rrState = 5)) then
+      Ask(saRomY)                       { 2.0: ask before writing }
 end;
 
 procedure ToggleView;
@@ -519,6 +615,8 @@ procedure ToggleView;
 { drive is not asked again.                                              }
 var keep : integer;
 begin
+   if vwOn then                         { 1.1: a file has one view }
+      exit(ToggleView);
    ttTech := not ttTech;
    keep := pgPart;
    if pgBoxed then keep := 1;
@@ -529,15 +627,21 @@ begin
    else if pgKey = 'D' then PgDevs
    else if pgKey = 'M' then PgMem
    else if pgKey = 'P' then PgSets
-   else if pgKey = 'R' then PgRom
+   else if pgKey = 'R' then begin       { 2.0: the values just read, not read again }
+      if (rrState >= 1) and (rrState <= 5) then rrState := rrState + 10;
+      PgRom
+   end
    else if pgKey = '?' then PgHelp
+   else if pgKey = 'F' then PgFiles     { 1.1 }
    else begin
       pgKey := 'S';
       PgSum
    end;
    RpParts;
    if (keep >= 1) and (keep <= ptN) and (not pgBoxed) then pgPart := keep else pgPart := 1;
-   ShowPart
+   ShowPart;
+   if (pgKey = 'R') and ((rrState = 2) or (rrState = 5)) then
+      Ask(saRomY)
 end;
 
 procedure PutAway;
@@ -549,9 +653,375 @@ begin
    myWindow := nil
 end;
 
+{------------------------------------------------------------------------}
+{ 1.1: saved configurations.                                             }
+{------------------------------------------------------------------------}
+
+procedure ShowView;
+{ The viewer: 14 lines of the file on show (TtlSnap VwFill), from vwTop. }
+var row : StatStr;
+    big, s1, s2, s3 : Str255;
+    i : integer;
+begin
+   VwFill;
+   quiet := true;
+   statCnt := 0;
+   TiNum(vwTop, s1);
+   TiNum(vwTop + rpCnt - 1, s2);
+   TiNum(vwN, s3);
+   big := concat(ttlVersion, '      ', vwTitle);
+   if vwN > 0 then
+      big := concat(big, '  (lines ', s1, '-', s2, ' of ', s3, ')')
+   else
+      big := concat(big, '  (empty)');
+   if length(big) > 80 then row := copy(big, 1, 80) else row := big;
+   AddLine(row);
+   for i := 1 to rpCnt do
+      AddLine(rpLine[i]);
+   for i := rpCnt + 1 to bodyMax do begin
+      row := '';
+      AddLine(row)
+   end;
+   if vwTop + rpCnt - 1 < vwN then      { REV E (Tim): say that there is more }
+      row := 'More below: SPACE, or the scroll bar on the right.'
+   else if vwTop > 1 then
+      row := 'End of the file: B goes back.'
+   else
+      row := '';
+   AddLine(row);
+   if vwCmp and vwAll then
+      row := 'SPACE next   B back   A leave out lines that change   F list   Q away'
+   else if vwCmp then
+      row := 'SPACE next   B back   A all lines too   F the list   S V C D M P R N   Q away'
+   else
+      row := 'SPACE next   B back   F the list   S V C D M P R N pages   ? help   Q away';
+   AddLine(row);
+   lnRow[statCnt] := bodyMax + 3;
+   quiet := false;
+   DrawShow;
+   ftBlink := false;
+   ftInv := false
+end;
+
+procedure Busy (msg : StatStr);
+{ One line while something slow runs. }
+var row : StatStr;
+begin
+   quiet := true;
+   statCnt := 0;
+   pgBoxed := false;
+   rpFrN := 0;
+   ftBlink := false;
+   row := concat(ttlVersion, '      Saved configurations');
+   AddLine(row);
+   row := msg;
+   AddLine(row);
+   quiet := false;
+   DrawShow
+end;
+
+procedure ListAgain;
+{ Page F built fresh. }
+begin
+   pgKey := ' ';
+   ShowPage('F')
+end;
+
+procedure OpenView (cmp : boolean);
+{ The file vwPath in the viewer. }
+var ok : boolean;
+    path : pathname;
+begin
+   path := vwPath;
+   VwOpen(path, ok);
+   if not ok then begin
+      snMsg := 'That file could not be opened.';
+      ListAgain;
+      exit(OpenView)
+   end;
+   vwOn := true;
+   vwCmp := cmp;
+   pgKey := 'Z';
+   ptN := 1;
+   pgPart := 1;
+   ShowView
+end;
+
+procedure DoSave;
+var ok : boolean;
+begin
+   ftAsk := '';
+   snAsk := saNone;
+   vwOn := false;
+   Busy('Saving this Lisa as it is now (an ESPFuji is asked too) ...');
+   SnSaveNew(ok);
+   ListAgain;
+   ignoreBefore := Timer div 10         { REV E: keys pressed meanwhile are dropped }
+end;
+
+procedure DoCompare (all : boolean);
+{ snCmpA against snCmpB; snCmpB = '' is this Lisa as it is now. }
+var ok : boolean;
+    pa, pb : pathname;
+begin
+   vwOn := false;
+   cmpHaveC := false;                   { REV E: a new pair: no view is made yet }
+   cmpHaveA := false;
+   if length(snCmpB) = 0 then
+      Busy('Comparing: this Lisa is saved first, which takes a while ...')
+   else
+      Busy('Comparing the two files ...');
+   pa := snCmpA;
+   pb := snCmpB;
+   ok := true;
+   if length(pb) = 0 then
+      SnNow(pb, ok);
+   if not ok then
+      snMsg := 'This Lisa could not be saved for the comparison (is the disk full?).'
+   else
+      SnCompare(pa, pb, all, ok);
+   if ok then begin
+      cmpPa := pa;
+      cmpPb := pb;
+      if all then cmpHaveA := true else cmpHaveC := true;
+      vwAll := all;
+      vwTitle := 'Comparison';
+      OpenView(true)
+   end
+   else
+      ListAgain;
+   ignoreBefore := Timer div 10         { REV E }
+end;
+
+procedure DoCmpView (all : boolean);
+{ REV E: A in a comparison.  The other view of the same two files: made  }
+{ once (no new save of this Lisa), then only opened.                     }
+var ok, have : boolean;
+    pa, pb : pathname;
+begin
+   if all then have := cmpHaveA else have := cmpHaveC;
+   if have then begin
+      if all then vwPath := concat(snVol, 'TTL.COMPALL.TEXT')
+      else vwPath := concat(snVol, 'TTL.COMPARE.TEXT')
+   end
+   else begin
+      vwOn := false;
+      if all then
+         Busy('The same two again, every line kept (once; no new save) ...')
+      else
+         Busy('The same two again, without the lines that change (once) ...');
+      pa := cmpPa;
+      pb := cmpPb;
+      SnCompare(pa, pb, all, ok);
+      if not ok then begin
+         ListAgain;
+         ignoreBefore := Timer div 10;
+         exit(DoCmpView)
+      end;
+      if all then cmpHaveA := true else cmpHaveC := true
+   end;
+   vwAll := all;
+   vwTitle := 'Comparison';
+   OpenView(true);
+   ignoreBefore := Timer div 10
+end;
+
+procedure Ask {what : integer};
+{ Put a question on the foot line; the next key answers it (AskKey). }
+{ REV F: the second question of K names the OLD file (Tim did not see  }
+{ that his first key was taken) and says RETURN in words.              }
+var q : Str255;
+    one : string[1];
+begin
+   snAsk := what;
+   if what = saCmpA then
+      ftAsk := 'Compare: type the letter of the OLD one.   (any other key: no)'
+   else if what = saCmpB then begin
+      one := ' ';
+      one[1] := chr(ord('a') + snPick - 1);
+      q := concat('OLD = ', one, ' (', snFNm[snPick], ').  NEW: RETURN = this Lisa now, or another letter.');
+      if length(q) > 80 then           { a StatStr holds 80 }
+         q := concat('OLD = ', one, '.  NEW: RETURN = this Lisa as it is now, or another letter.');
+      ftAsk := q
+   end
+   else if what = saLook then
+      ftAsk := 'Show: type its letter.   (any other key: no)'
+   else if what = saDel then
+      ftAsk := 'Delete: type its letter.   (any other key: no)'
+   else if what = saDelY then
+      ftAsk := concat('Delete ', snFNm[snPick], '?   Y deletes it; any other key: no.')
+   else if (what = saRomY) and (rrState = 5) then
+      ftAsk := 'Replace the old SYSTEM.CD_TTLROM on the start-up disk with this tool''s?  Y / N'
+   else if what = saRomY then
+      ftAsk := 'To read the ROMs, TattleTale puts a 1.5 KB helper on the start-up disk:  Y / N'
+   else
+      ftAsk := '';
+   ShowPart
+end;
+
+procedure StartAsk (what : integer);
+{ K, L or X: the list on show first, then the question. }
+begin
+   ftAsk := '';
+   snAsk := saNone;
+   snMsg := '';
+   Busy('Reading the saved list on every disk ...');   { REV E: at once }
+   ListAgain;
+   ignoreBefore := Timer div 10;
+   if snFN = 0 then begin
+      snMsg := 'Nothing is saved yet: W saves this Lisa as it is now.';
+      ListAgain
+   end
+   else
+      Ask(what)
+end;
+
+procedure AskKey (ch : char);
+{ The key that answers the question on the foot line. }
+var i, what : integer;
+begin
+   what := snAsk;
+   snAsk := saNone;
+   ftAsk := '';
+   i := 0;
+   if (ch >= 'a') and (ch <= 'z') then i := ord(ch) - ord('a') + 1
+   else if (ch >= 'A') and (ch <= 'Z') then i := ord(ch) - ord('A') + 1;
+   if i > snFN then i := 0;
+   if what = saDelY then begin
+      if (ch = 'Y') or (ch = 'y') then SnDelete(snPick);
+      ListAgain
+   end
+   else if what = saRomY then begin     { 2.0 }
+      if (ch = 'Y') or (ch = 'y') then begin
+         Busy('Putting the helper on the start-up disk and reading the ROMs ...');
+         RrRead(true);
+         rrState := rrState + 10        { RmPage: keep this answer, do not read again }
+      end
+      else
+         rrState := 13;                  { no: shown once, asked again next visit }
+      pgKey := ' ';
+      ShowPage('R')
+   end
+   else if what = saCmpB then begin
+      if (ch = chr(13)) or (ch = chr(3)) or (ch = '.') then begin   { REV F: RETURN (ENTER, . too) }
+         snCmpB := '';
+         snNmB := 'this Lisa as it is now';
+         DoCompare(false)
+      end
+      else if (i > 0) and (i <> snPick) then begin
+         SnPath(i, snCmpB);
+         snNmB := concat(snFNm[i], ' on ', snFVol[i]);
+         DoCompare(false)
+      end
+      else begin
+         ftAsk := 'Nothing done: that key is not one of the answers.  K starts again.';   { REV E }
+         ShowPart
+      end
+   end
+   else if i = 0 then begin
+      ftAsk := 'Nothing done: that key is not one of the letters shown.';   { REV E }
+      ShowPart
+   end
+   else if what = saCmpA then begin
+      snPick := i;
+      SnPath(i, snCmpA);
+      snNmA := concat(snFNm[i], ' on ', snFVol[i]);
+      Ask(saCmpB)
+   end
+   else if what = saLook then begin
+      SnPath(i, vwPath);
+      vwTitle := snFNm[i];
+      OpenView(false)
+   end
+   else if what = saDel then begin
+      snPick := i;
+      Ask(saDelY)
+   end
+   else
+      ShowPart
+end;
+
+procedure SbClick (pt : Point);
+{ 1.1 REV B: a mouse-down in the window while the viewer is on show.     }
+{ The thumb is dragged (WmlSb DragThumb gives its new place in          }
+{ thousandths); an arrow moves one line, a page box 13 lines, again and }
+{ again while the button is down (the Calculator's way, APHP-HP).       }
+var hsb : THSb;
+    icon : TIcon;
+    c : TC;
+    range, newTop : integer;
+begin
+   if (myWindow = nil) or (not vwOn) then
+      exit(SbClick);
+   if vwN <= bodyMax then
+      exit(SbClick);
+   SetPort(myWindow);
+   ClipRect(myWindow^.portRect);
+   if not FSbHit(sbList, pt, hsb, icon) then
+      exit(SbClick);
+   range := vwN - bodyMax;
+   if icon = iconThumb then begin
+      DragThumb(hsb, pt, c);
+      SetThumb(hsb, c);
+      vwTop := 1 + (ord4(c) * range + 500) div 1000;
+      ShowView
+   end
+   else if (icon = iconArwA) or (icon = iconArwB) or (icon = iconPagA) or (icon = iconPagB) then begin
+      PaintArw(hsb, icon, true);
+      repeat
+         newTop := vwTop;
+         if icon = iconArwA then newTop := vwTop - 1
+         else if icon = iconArwB then newTop := vwTop + 1
+         else if icon = iconPagA then newTop := vwTop - (bodyMax - 1)
+         else newTop := vwTop + (bodyMax - 1);
+         if newTop > range + 1 then newTop := range + 1;
+         if newTop < 1 then newTop := 1;
+         if newTop <> vwTop then begin
+            vwTop := newTop;
+            ShowView;
+            PaintArw(hsb, icon, true)
+         end
+      until not StillDown;
+      PaintArw(hsb, icon, false)
+   end
+end;
+
 procedure PlainKey (ch : char);
 { Keys without the Apple key. }
 begin
+   if (snAsk = saNone) and (length(ftAsk) > 0) then
+      ftAsk := '';                      { REV E: a 'Nothing done' note goes at the next key }
+   if snAsk <> saNone then begin        { 1.1: the key answers a question }
+      AskKey(ch);
+      exit(PlainKey)
+   end;
+   if vwOn then begin                   { 1.1: the viewer's own keys }
+      if (ch = ' ') or (ch = chr(13)) or (ch = '+') then begin
+         vwTop := vwTop + bodyMax - 1;
+         ShowView;
+         exit(PlainKey)
+      end;
+      if (ch = 'B') or (ch = 'b') or (ch = '-') then begin
+         vwTop := vwTop - (bodyMax - 1);
+         ShowView;
+         exit(PlainKey)
+      end;
+      if (ch = 'A') or (ch = 'a') then
+         if vwCmp then begin
+            DoCmpView(not vwAll);        { REV E }
+            exit(PlainKey)
+         end;
+      if (ch = 'T') or (ch = 't') then
+         exit(PlainKey)
+   end;
+   if (ch = 'W') or (ch = 'w') then DoSave
+   else if (ch = 'F') or (ch = 'f') then begin
+      if vwOn then ListAgain else ShowPage('F')
+   end
+   else if (ch = 'K') or (ch = 'k') then StartAsk(saCmpA)
+   else if (ch = 'L') or (ch = 'l') then StartAsk(saLook)
+   else if (ch = 'X') or (ch = 'x') then StartAsk(saDel)
+   else
    if (ch = 'S') or (ch = 's') then ShowPage('S')
    else if (ch = 'V') or (ch = 'v') then ShowPage('V')
    else if (ch = 'D') or (ch = 'd') then ShowPage('D')
@@ -589,8 +1059,10 @@ begin
    ShowPage('S');
    doUpdateEvent(false, myWindow);
 
-   if activeFolder = myWindow then
-      PutUpMenus
+   if activeFolder = myWindow then begin
+      PutUpMenus;
+      sbAct := true                      { 1.1 REV B }
+   end
 end;
 
 procedure DoFilerEvent;
@@ -607,6 +1079,11 @@ end;
 
 procedure MenuCommand (menu, item : integer);
 begin
+   if snAsk <> saNone then begin        { 1.1: a menu command ends a question }
+      snAsk := saNone;
+      ftAsk := ''
+   end;
+   ftAsk := '';                         { REV E: and any 'Nothing done' note }
    case menu of
 
       mFile :
@@ -627,6 +1104,15 @@ begin
             miNet  : ShowPage('N');
             miView : ToggleView;
             miCat  : ShowPage('C');
+         end;
+
+      mKeep :                           { 1.1 }
+         case item of
+            miSave  : DoSave;
+            miFiles : ListAgain;
+            miCmp   : StartAsk(saCmpA);
+            miShow  : StartAsk(saLook);
+            miDel   : StartAsk(saDel);
          end;
 
       mHelp :
@@ -655,13 +1141,18 @@ begin
             if (theMenu <> 0) and (theItem <> 0) then
                MenuCommand(theMenu, theItem);
             HiLiteMenu(0)
-         end;
+         end
+         else if theEvent.who = myWindow then     { 1.1 REV B: the scroll bar }
+            SbClick(theEvent.where);
 
       buttonUp :
          ;
 
       keyDown :
-         if (theEvent.who = myWindow) and (not theEvent.repeatKey) then begin
+         if (theEvent.who = myWindow) and (not theEvent.repeatKey) and
+            ((theEvent.when >= ignoreBefore) or (ignoreBefore - theEvent.when > 30000)) then begin
+            { REV E: a key pressed while TattleTale was busy is dropped (the 30000 = 5 minutes: a guard }
+            { against a clock that does not match)                                                      }
             if theEvent.appleKey then begin
                MenuKey(theEvent.ascii, theMenu, theItem);
                if theMenu <> 0 then begin
@@ -678,11 +1169,17 @@ begin
          begin
             TakeControl(theEvent, false, false);
             PutUpMenus;
+            sbAct := true;              { 1.1 REV B }
+            SbDraw;
             ftAt := Timer + 500         { REV F }
          end;
 
       folderDeactivate :
-         GiveControl(theEvent);
+         begin
+            sbAct := false;             { 1.1 REV B: an inactive window shows no bar }
+            SbDraw;
+            GiveControl(theEvent)
+         end;
 
       folderUpdate :
          if theEvent.who = myWindow then
@@ -718,6 +1215,7 @@ var err      : integer;
     excName  : t_ex_name;
     myPrefix : TParamAlert;
     cutAt    : integer;
+    pt0      : Point;
 begin
    initing := true;
 
@@ -735,7 +1233,11 @@ begin
    rpCnt     := 0;
    rpTitle   := '';
    pgKey     := ' ';
+   ignoreBefore := 0;                   { REV E }
+   cmpHaveC  := false;
+   cmpHaveA  := false;
    pgTop     := 1;
+   RrInit;                              { 2.0 }
    tiDvN     := 0;
    tiDvAll   := 0;
    tiDvEc    := 0;
@@ -783,6 +1285,9 @@ begin
    GxInit;
    TnInit;
    TcInit;                               { REV E }
+   FlInit;                               { 1.1 }
+   SnInit;
+   ftAsk := '';
 
    InitHeap(@myZone[0], @myZone[maxHeap], @OutOfHeapSpace);
 
@@ -809,6 +1314,14 @@ begin
       TellFiler(err, initFailed, noDiskSpace, nil);
       halt
    end;
+
+   InitWmlSb;                            { 1.1 REV B: the scroll bar library, one bar }
+   InitSbList(sbList, theHeap);
+   SetPt(pt0, 0, 0);
+   hsbV := SbCreate(sbList, hsbNil, tyvhV, pt0, 0);
+   SetSbIcons(hsbV, [iconArwA, iconPagA, iconThumb, iconPagB, iconArwB]);
+   SetThumb(hsbV, 0);
+   sbAct := false;
 
    SetPort(deskPort);
 

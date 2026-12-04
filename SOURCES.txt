@@ -27,3 +27,10 @@ LisaList2:
 ESPFuji (the parallel FujiNet firmware for the ESProFile): the mailbox requests HELLO, WIFI, CLOCK, STATUS, TRACE
   and their answers; the ESP32's Wi-Fi disconnect reason codes (esp_wifi)
 Tim O'Connor's twin-year unit (LisaTwinClock / LisaSolstice, BSH-TWUNIT.TEXT): twin years 1981-1995
+
+Added for 2.0:
+  The ROM sums on page R are compared with the public dumps of the Lisa boot ROMs B, C, D, F, H and 3A and the
+  2-port parallel card ROM 341-0193-A (1.00), as collected in LISA_ROM_DUMPS_2026-11-28 / 2026-11-30 (The Apple
+  Lisa BBS; Tim O'Connor). The boot ROM version word at $FE3FFC and checksum word at $FE3FFE: Apple's boot ROM
+  source RM248 (Revision 2H). The helper driver is a Lisa OS configurable driver built with the Workshop 3.0
+  driver kit (helper/README.txt).

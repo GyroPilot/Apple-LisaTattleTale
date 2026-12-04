@@ -1,6 +1,10 @@
 unit TtlInfo;
 
-{ TTL-INFO.TEXT -- Lisa TattleTale  ***  1.0  ***                        }
+{ TTL-INFO.TEXT -- Lisa TattleTale  ***  1.1A ***                        }
+{ 1.1 REV A 28-Nov-2026  RpAdd hands each line to TtlFile FlCap while a   }
+{                     configuration is being saved.  TiSerial: the     }
+{                     serial number (Get_Serial_No) on page S; the ROM }
+{                     page and the help say so.                        }
 { 1.0   18-Nov-2026  Release 1.0 = REV G as tested on the 2/10, with the  }
 {                     version, the About text and free space never     }
 {                     below 0.                                         }
@@ -89,7 +93,9 @@ uses (*$U HwInt.obj *)     HwInt,
      (*$U WMLstd.obj *)    WMLstd,
      (*$U WMlCrs.obj *)    WMLCrs,
      (*$U FilerComm.obj *) FilerComm,
-     (*$U TTL/GLOBALS.OBJ *) TtlGlobals;
+     (*$U TTL/GLOBALS.OBJ *) TtlGlobals,
+     (*$U TTL/FILE.OBJ *)    TtlFile,
+     (*$U TTL/ROMRD.OBJ *)   TtlRomRd;
 
 procedure RpClear;
 procedure RpGroup;
@@ -115,6 +121,7 @@ procedure TiWhere (i : integer; var t : Str255);
 procedure RpBox   (b, k : integer; var s : Str255);
 procedure TiCard  (id : longint; var t : Str255);
 procedure TiClkSh (var ok : boolean; var d, tm : Str255);
+procedure TiSerial (plain : boolean; var t : Str255);
 procedure PgSum;
 procedure PgVols;
 procedure PgDevs;
@@ -127,6 +134,11 @@ procedure PgHelp;
 IMPLEMENTATION
 
 {$S TTLInfo}
+
+{ 1.1: Apple's unit PSysCall declares this call; its file is not on the  }
+{ Workshop disk, the call itself is in IOSPASLIB (trap 123).  The Desktop }
+{ Manager and the Office installer use it (APDM-DESK4, APIN-OFFICE).      }
+procedure Get_Serial_No (var ecode : integer; var s_no : longint); external;
 
 {------------------------------------------------------------------------}
 { The report lines.                                                      }
@@ -226,6 +238,7 @@ var out  : StatStr;
 begin
    rest := s;
    TiTags(rest);                        { REV D: plain or technical }
+   if flCapOn then FlCap(rest);         { 1.1: the whole line into the file being saved }
    if rpFrCur > 0 then                  { REV G: in a box a 6-space indent is 2 }
       if length(rest) > 6 then
          if copy(rest, 1, 6) = '      ' then
@@ -318,6 +331,11 @@ procedure RpGfx {kind : integer; a, b, c : longint; tx : integer; var s : Str255
 { as if it started at x 10.  No room left: a plain line.                }
 var first : integer;
 begin
+   if flCapOn then                      { 1.1: in a saved file the picture's label is words }
+      if pos('|', s) = 0 then begin
+         if kind = gkMem then s := concat('Memory:|', s)
+         else if kind = gkHeap then s := concat('ESP32 memory:|', s)
+      end;
    first := rpCnt + 1;
    RpAdd(s);
    if (gxN < maxGx) and (first <= rpCnt) then begin
@@ -913,6 +931,40 @@ begin
    end
 end;
 
+procedure TiSerial {plain : boolean; var t : Str255};
+{ 1.1: the serial number as the desktop shows it: the number the OS    }
+{ read from the video board at start-up (Get_Serial_No).  1 = the OS   }
+{ could not read one (its loader's default).                            }
+var ec : integer;
+    sn : longint;
+    s1, s2, s3 : Str255;
+begin
+   sn := 0;
+   Get_Serial_No(ec, sn);
+   if ec > 0 then begin
+      TiNum(ec, s1);
+      if plain then
+         t := 'not given'
+      else
+         t := concat('not given (Get_Serial_No error ', s1, ')')
+   end
+   else if sn = 1 then begin
+      if plain then
+         t := 'none read'
+      else
+         t := '1: the OS could not read one at start-up~  (Get_Serial_No)~'
+   end
+   else begin
+      TiNum(sn, s1);
+      t := s1;
+      if (not plain) and (sn > 0) then begin
+         TiNum(sn div 65536, s2);
+         TiNum(sn mod 65536, s3);
+         t := concat(s1, ' = ', s2, ' x 65536 + ', s3, '~  (Get_Serial_No)~')
+      end
+   end
+end;
+
 procedure TiClkSh {var ok : boolean; var d, tm : Str255};
 { The Lisa's clock in short: d = "17 Nov 1987", tm = "14:04:21".  Not   }
 { set (year before 1981): ok = FALSE, tm = the year it reads.            }
@@ -1083,6 +1135,9 @@ begin
       t := 'Memory:|not known (MACH_INFO failed)';
       RpAdd(t)
    end;
+   TiSerial(false, s1);                 { 1.1 }
+   t := concat('Serial number:|', s1);
+   RpAdd(t);
 
    TiClkSh(okC, s2, s3);
    TiClock(s1);
@@ -1212,7 +1267,8 @@ begin
       t := concat('Start-up|', s1)
    end;
    RpBox(1, mkNone, t);
-   t := 'ROM, serial|not given: page R';
+   TiSerial(true, s1);                  { 1.1 }
+   t := concat('Serial no.|', s1);
    RpBox(1, mkNone, t);
 
    t := 'Disks';
@@ -1756,7 +1812,7 @@ end;
 procedure PgRomB;
 var t : Str255;
 begin
-   t := '$240  system serial number:  needs the driver (later); see the note';
+   t := '$240  system serial number:  the OS gives it, Get_Serial_No (S)';
    RpAdd(t);
    t := '$268-$27D  parity error search, chip row and column:  driver (later)';
    RpAdd(t);
@@ -1778,14 +1834,14 @@ begin
    RpAdd(t);
    t := '$2AF  system type 0-3:  MACH_INFO''s I/O board is the OS''s own test (S)';
    RpAdd(t);
-   t := 'The ROM version is in the ROM itself:  needs the driver (later)';
+   t := 'The ROM version and the ROMs themselves:  through the helper (above)';
    RpAdd(t)
 end;
 
 procedure PgRomC;
 var t : Str255;
 begin
-   t := 'Serial number: only the privileged GET_SERIAL_NO gives it out.';
+   t := 'Serial number: the OS read it at start-up; Get_Serial_No gives it (S).';
    RpAdd(t);
    t := 'Map: the boot ROM source Lisa_Boot_ROM_RM248.E (equates, Revision 2H).';
    RpAdd(t)
@@ -1815,19 +1871,287 @@ begin
    t := 'What a tool cannot see yet';
    RpFrame(1);
    RpHead(t);
-   t := 'The ROM''s own test results, its version and the serial number: a';
+   t := 'The ROM''s own test results in low memory: not read yet.  A later';
    RpAdd(t);
-   t := 'tool cannot read them.  A later version may, with the ESPFuji driver.';
+   t := 'version may read them with the same helper.';
    RpAdd(t);
    RpFrame(0);
    t := 'T shows each item with its address (Apple''s boot ROM source, 2H).';
    RpAdd(t)
 end;
 
+{$S TTLRom}
+
+{------------------------------------------------------------------------}
+{ 2.0: the ROMs themselves, through TattleTale's own read-only helper   }
+{ (TtlRomRd).  One box per ROM in the plain view (Tim, 28 Nov: "a      }
+{ single page with boxes for all of the rom values").  The known values }
+{ come from the public dumps (LISA_ROM_DUMPS_2026-11-28; sums made on  }
+{ the PC the way the helper makes them: s1 = sum of the bytes, s2 = sum }
+{ of the running s1, both mod 65536).                                   }
+{------------------------------------------------------------------------}
+
+procedure RmName (var nm : Str255);
+{ The boot ROM's letter from its version word ($FE3FFC). }
+var ver : longint;
+begin
+   ver := rrBl[0] * 256 + rrBl[1];
+   nm := '';
+   if ver = 521 then nm := 'B'          { $0209 }
+   else if ver = 529 then nm := 'C'     { $0211 }
+   else if ver = 580 then nm := 'D'     { $0244 }
+   else if ver = 582 then nm := 'F'     { $0246 }
+   else if ver = 584 then nm := 'H'     { $0248 }
+   else if ver = 833 then nm := '3A'    { $0341 }
+end;
+
+function RmCkOk (var nm : Str255) : boolean;
+{ The checksum word ($FE3FFE) of the public dump of that ROM? }
+var ck : longint;
+begin
+   ck := rrBl[2] * 256 + rrBl[3];
+   RmCkOk := ((nm = 'B') and (ck = 24139)) or ((nm = 'C') and (ck = 45671)) or
+             ((nm = 'D') and (ck = 13144)) or ((nm = 'F') and (ck = 63221)) or
+             ((nm = 'H') and (ck = 16251)) or ((nm = '3A') and (ck = 55557))
+end;
+
+procedure RmDump (var nm : Str255);
+{ The public dump of the boot ROM with the same two sums, or ''. }
+begin
+   nm := '';
+   if (rrBs1 = 65418) and (rrBs2 = 59012) then nm := 'B'
+   else if (rrBs1 = 17116) and (rrBs2 = 38108) then nm := 'C'
+   else if (rrBs1 = 29747) and (rrBs2 = 60973) then nm := 'D'
+   else if (rrBs1 = 21547) and (rrBs2 = 62996) then nm := 'F'
+   else if (rrBs1 = 22388) and (rrBs2 = 19356) then nm := 'H'
+   else if (rrBs1 = 52842) and (rrBs2 = 36504) then nm := '3A'
+end;
+
+procedure RmFp (a, b : longint; var t : Str255);
+{ "fingerprint 22551 / 7966" }
+var s1, s2 : Str255;
+begin
+   TiNum(a, s1);
+   TiNum(b, s2);
+   t := concat('fingerprint ', s1, ' / ', s2)
+end;
+
+procedure RmBoot;
+var t, nm, dm, s : Str255;
+begin
+   t := 'Boot ROM (on the CPU board)';
+   RpFrame(1);
+   RpGroup;
+   RpHead(t);
+   RmName(nm);
+   if length(nm) = 0 then begin
+      TiHex(rrBl[0] * 256 + rrBl[1], 4, s);
+      t := concat('Version word ', s, ': not one I know.')
+   end
+   else if RmCkOk(nm) then
+      t := concat('Version ', nm, '.  Its checksum word is the standard one.')
+   else
+      t := concat('Version ', nm, '.  Its checksum word is NOT the standard one.');
+   RpAdd(t);
+   RmDump(dm);
+   RmFp(rrBs1, rrBs2, s);
+   if length(dm) > 0 then
+      t := concat('All 16,384 bytes: the same as the public dump of ROM ', dm, '.')
+   else
+      t := concat('All 16,384 bytes: not like any public dump (', s, ').');
+   RpAdd(t);
+   if length(dm) = 0 then begin
+      t := 'Please send these numbers.  (LisaEm changes its copy of the ROM,';
+      RpAdd(t);
+      t := 'so there this is expected.)';
+      RpAdd(t)
+   end
+   ;
+   RpEnd                                { 2.0 REV B: the box stays on one part }
+end;
+
+procedure RmIo;
+var t, s : Str255;
+begin
+   t := 'I/O board ROM (the disk controller)';
+   RpFrame(1);
+   RpGroup;
+   RpHead(t);
+   TiHex(rrIo, 2, s);
+   if rrIo = 136 then
+      t := concat('ID byte ', s, ': the 2/10 family (400K, 800K or universal).')
+   else if rrIo = 168 then
+      t := concat('ID byte ', s, ': the 2/5 (400K).')
+   else if rrIo = 64 then
+      t := concat('ID byte ', s, ': the Twiggy drives (Lisa 1).')
+   else
+      t := concat('ID byte ', s, ': not one I know.');
+   RpAdd(t);
+   t := 'Its other bytes cannot be read: it runs on the board''s own processor.';
+   RpAdd(t)
+   ;
+   RpEnd                                { 2.0 REV B: the box stays on one part }
+end;
+
+procedure RmCard (i : integer);
+var t, s, s1, s2 : Str255;
+begin
+   TiCard(rrSlot[i], s);
+   TiNum(i, s1);
+   t := concat('Slot ', s1, ': ', s);
+   RpFrame(1);
+   RpGroup;
+   RpHead(t);
+   if not rrCOk[i] then begin
+      t := 'Its ROM did not answer.';
+      RpAdd(t);
+      exit(RmCard)
+   end;
+   if rrSlot[i] = 2 then begin
+      TiNum(rrCv[i][0], s1);
+      TiNum(rrCv[i][1], s2);
+      if rrCv[i][1] < 10 then s2 := concat('0', s2);
+      t := concat('ROM version ', s1, '.', s2, '.');
+      RpAdd(t)
+   end;
+   RmFp(rrCs1[i], rrCs2[i], s);
+   if (rrSlot[i] = 2) and (rrCs1[i] = 54772) and (rrCs2[i] = 5282) then
+      t := 'Its ROM: the same as the public dump 341-0193-A (version 1.00).'
+   else if rrSlot[i] = 2 then
+      t := concat('Its ROM: not like the public dump 341-0193-A (', s, ').')
+   else
+      t := concat('Its ROM: ', s, ' (no public dump to compare with yet).');
+   RpAdd(t);
+   if (rrSlot[i] = 2) and ((rrCs1[i] <> 54772) or (rrCs2[i] <> 5282)) then begin
+      if (rrCv[i][0] = 1) and (rrCv[i][1] = 0) then
+         t := 'Please send these numbers.  (In LisaEm this is expected.)'
+      else
+         t := 'No dump of this version is known yet: please send these numbers.';
+      RpAdd(t)
+   end
+   ;
+   RpEnd                                { 2.0 REV B: the box stays on one part }
+end;
+
+procedure RmNone;
+{ Nothing read: say why, plainly (also in the technical view). }
+var t, s, s1 : Str255;
+begin
+   t := 'The ROMs';
+   RpFrame(1);
+   RpHead(t);
+   if rrState = 2 then begin
+      t := 'To read the ROMs, TattleTale needs a small helper on the start-up';
+      RpAdd(t);
+      t := concat('disk (', rrBoot, '): the file SYSTEM.CD_TTLROM, 1,536 bytes.  It is not there.');
+      RpAdd(t);
+      t := 'Y on the foot line puts it there; any other key leaves the disk alone.';
+      RpAdd(t)
+   end
+   else if rrState = 5 then begin
+      t := concat('The start-up disk (', rrBoot, ') has a SYSTEM.CD_TTLROM that is not');
+      RpAdd(t);
+      t := 'this tool''s helper, or an older one.  Y on the foot line replaces it.';
+      RpAdd(t)
+   end
+   else if rrState = 3 then begin
+      t := 'You said no, so nothing was written and the ROMs were not read.';
+      RpAdd(t);
+      t := 'Every other page works as before.  R from another page asks again.';
+      RpAdd(t)
+   end
+   else begin
+      RrWhy(s);
+      t := concat('The ROMs could not be read: ', s);
+      if rrEc <> 0 then begin
+         TiNum(rrEc, s1);
+         t := concat(t, ' (error ', s1, ')')
+      end;
+      t := concat(t, '.');
+      RpAdd(t)
+   end
+end;
+
+procedure RmTech;
+{ The technical view: every number, with its address. }
+var t, s, s1, s2 : Str255;
+    i : integer;
+begin
+   TiNum(rrRev, s);
+   t := concat('Read through:|SYSTEM.CD_TTLROM REV ', s, ' on ', rrBoot, ' (attached, read, taken out)');
+   RpAdd(t);
+   TiHex(rrIo, 2, s);
+   t := concat('$FCC031 I/O ROM ID byte:|', s);
+   RpAdd(t);
+   TiHex(rrBl[0], 2, s);
+   TiHex(rrBl[1], 2, s1);
+   t := concat('$FE3FFC boot ROM version:|', s, ' ', s1);
+   TiHex(rrBl[2], 2, s);
+   TiHex(rrBl[3], 2, s1);
+   t := concat(t, ', checksum word ', s, ' ', s1);
+   RpAdd(t);
+   TiNum(rrBs1, s1);
+   TiNum(rrBs2, s2);
+   t := concat('$FE0000 boot ROM, 16,384 bytes:|s1 ', s1, '  s2 ', s2);
+   RpAdd(t);
+   for i := 1 to 3 do
+      if rrCOk[i] then begin
+         TiNum(i, s);
+         TiHex(rrCh[i][0] * 256 + rrCh[i][1], 4, s1);
+         TiHex(rrCh[i][2] * 256 + rrCh[i][3], 4, s2);
+         t := concat('Slot ', s, ' ROM id, word count:|', s1, ', ', s2);
+         RpAdd(t);
+         TiHex(rrCv[i][0], 2, s1);
+         TiHex(rrCv[i][1], 2, s2);
+         t := concat('Slot ', s, ' ROM bytes 2044-2045:|', s1, ' ', s2);
+         RpAdd(t);
+         TiNum(rrCs1[i], s1);
+         TiNum(rrCs2[i], s2);
+         t := concat('Slot ', s, ' ROM, 2,048 bytes:|s1 ', s1, '  s2 ', s2);
+         RpAdd(t)
+      end
+end;
+
+procedure RmPage;
+var t : Str255;
+    i : integer;
+begin
+   if rrState >= 10 then
+      rrState := rrState - 10           { kept: just answered, or the other view (T) }
+   else
+      RrRead(false);                    { attaches and reads; never writes }
+   if rrState <> 1 then begin
+      RmNone;
+      exit(RmPage)
+   end;
+   if rrWrote > 0 then begin
+      t := 'The helper SYSTEM.CD_TTLROM (1,536 bytes) was put on the start-up disk.';
+      RpAdd(t)
+   end;
+   if ttTech then begin
+      RmTech;
+      exit(RmPage)
+   end;
+   RmBoot;
+   RmIo;
+   if rrSEc <= 0 then
+      for i := 1 to 3 do
+         if rrSlot[i] <> 0 then
+            RmCard(i);
+   RpFrame(0);
+   t := 'A fingerprint is two sums over every byte; T shows all the numbers.';
+   RpAdd(t)
+end;
+
 procedure PgRom;
+{ 2.0: the ROMs first (RmPage), then what the boot ROM leaves in low   }
+{ memory.  A saved file keeps only the values.                         }
 begin
    RpClear;
-   rpTitle := 'Boot ROM results';
+   rpTitle := 'ROMs';
+   RmPage;
+   if flCapOn then
+      exit(PgRom);
    if not ttTech then begin             { REV G }
       PgRomP;
       exit(PgRom)
@@ -1836,6 +2160,8 @@ begin
    PgRomB;
    PgRomC
 end;
+
+{$S TTLInfo}
 
 {------------------------------------------------------------------------}
 { ?: help.                                                               }
@@ -1850,13 +2176,11 @@ begin
    RpHead(t);
    t := 'this Lisa.  Every value comes from an OS or hardware library call:';
    RpAdd(t);
-   t := 'T names it.  Nothing is written, except by N: it writes request';
+   t := 'T names it.  It only reads, except: N writes request pages into the';
    RpAdd(t);
-   t := 'pages into the ESPFuji mailbox file beside the tool.  Disks, their';
+   t := 'ESPFuji mailbox file, W and K write text files on this tool''s disk.';
    RpAdd(t);
-   t := 'desktop catalogs and parameter memory are only read.  What a tool';
-   RpAdd(t);
-   t := 'cannot read is on page R.  In LisaEm the values are LisaEm''s.';
+   t := 'What a tool cannot read is on page R.  In LisaEm: LisaEm''s values.';
    RpAdd(t);
    t := 'Press a key for a page; it is read fresh each time:';
    RpFrame(1);
@@ -1869,7 +2193,7 @@ begin
    RpAdd(t);
    t := '   T  plain view or technical view (the OS call behind each value)';
    RpAdd(t);
-   t := '   ?  this help        Q  Save & Put Away';
+   t := '   W  save this Lisa   F  the saved ones   K  compare   ?  help   Q  away';
    RpAdd(t);
    t := 'A page longer than the window: its key again shows the next part.';
    RpAdd(t)
@@ -1896,21 +2220,21 @@ begin
    RpAdd(t);
    t := '   T  plain view or technical view (the OS call behind each value)';
    RpAdd(t);
+   t := '   W  save this Lisa in a file    F  the saved ones    K  compare two';
+   RpAdd(t);
    t := '   ?  this help        Q  Save & Put Away';
    RpAdd(t);
    t := 'A page longer than the window: press its key again for the next part.';
    RpAdd(t);
-   t := 'Every value comes from an OS or hardware library call (T names it).';
+   t := 'Nothing is written, except: N writes request pages into the ESPFuji';
    RpAdd(t);
-   t := 'Nothing is written, except by N: it writes request pages into the';
+   t := 'mailbox file beside the tool; W and K write text files (TTL.xxx) on';
    RpAdd(t);
-   t := 'ESPFuji mailbox file beside the tool.  Disks, their desktop catalogs';
+   t := 'this tool''s disk.  Disks, their desktop catalogs and parameter memory';
    RpAdd(t);
-   t := 'and parameter memory are only read, never written.';
+   t := 'are only read.  What a tool cannot read (the boot ROM''s results) is';
    RpAdd(t);
-   t := 'What a tool cannot read (the boot ROM''s results) is on page R, not';
-   RpAdd(t);
-   t := 'guessed.  In LisaEm the values are LisaEm''s, not a real Lisa''s.';
+   t := 'on page R, not guessed.  In LisaEm the values are LisaEm''s.';
    RpAdd(t)
 end;
 
