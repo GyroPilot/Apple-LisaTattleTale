@@ -1,6 +1,11 @@
 unit TtlRomRd;
 
 { 2.0 REV B 03-Dec-2026  A TTLROM left attached by a crash is taken away   }
+{ 2.0.1 REV A 10-Dec-2026  Driver id 'TTLR', not 100 (100 is also the    }
+{                         ESPFuji Driver tool's ESPFDEMO: the OS keeps one }
+{                         code record per id).  RrAttach takes away only  }
+{                         an entry with id 'TTLR' that identifies itself  }
+{                         as TTLR ROM; any other entry is left alone.     }
 {                         and its channel reused (RrAttach).                }
 { 2.0 REV A 28-Nov-2026  First version.  The ROM reads of TattleTale 2:  }
 {   through its own read-only driver TTLROM (SYSTEM.CD_TTLROM on the     }
@@ -33,7 +38,7 @@ const
    rrTmpSfx = '.NEW';
    rrWantRv = 1;              { the driver REV this tool carries (REV A) }
    rrNoFile = 794;            { the OS loader: driver file not found }
-   rrId     = 100;            { driver id: 1-128 are free for testing }
+   rrId     = 1414810706;     { driver id 'TTLR' (2.0.1; 2.0 used 100) }
 
 type
    rrBufT = record
@@ -131,10 +136,20 @@ begin
          if fr = 0 then fr := ch
       end
       else if (ec <= 0) and (seen.cd_driverid = rrId) then begin
-         { 2.0 REV B: a TTLROM left attached (the tool died before RrDetach): }
-         { take it away and use its channel, so no second one is made.        }
-         CDKILL(ec2, rrPosn);
-         if (ec2 <= 0) and (fr = 0) then fr := ch
+         { A TTLROM left attached (the tool died before RrDetach): take it  }
+         { away and use its channel, but only when it answers TTLR ROM.     }
+         { 2.0.1: never an entry of another id (ESPFDEMO is 100).           }
+         digit := '0';
+         digit[1] := chr(ord('0') + ch);
+         nm := concat('#15#', digit);
+         rrPath := concat('-', nm);
+         RrAsk(1, 0, 0, 0, 0);
+         if (rrEc <= 0) and (rrDc.dcdata[0] = 1414810706) and
+            (rrDc.dcdata[1] = 1380928800) then begin
+            CDKILL(ec2, rrPosn);
+            if (ec2 <= 0) and (fr = 0) then fr := ch
+         end;
+         rrEc := 0
       end
    end;
    if fr = 0 then begin

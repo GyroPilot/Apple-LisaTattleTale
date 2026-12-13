@@ -1,5 +1,17 @@
 # Lisa TattleTale changelog
 
+## 2.0.1 -- 13 December 2026 -- RELEASE (a fix)
+- **Page R's ROM helper has its own driver id, 'TTLR'** (2.0 used 100). The Lisa OS keeps one code record per driver
+  id, and 2.0 removed any entry it found with id 100 before attaching its own: so opening page R could take away
+  another tool's driver (seen with the ESPFuji Driver test tool, whose test driver also uses 100). 2.0.1 removes an
+  entry only when its id is 'TTLR' and it answers the identify call as TTLR ROM; anything else is left alone.
+- The helper driver itself (SYSTEM.CD_TTLROM, 1,536 bytes) is unchanged: the id is given by the tool when it attaches
+  the helper. A Lisa that already has the helper from 2.0 is not asked again.
+- Tested as 2.0.1 REV A on the Lisa 2/10 (10 Dec): page R read boot ROM H (all 16,384 bytes = the public dump), I/O
+  ROM ID $88 and the 2-port card's ROM 1.00 (= the public dump 341-0193-A). In LisaEm, with the ESPFuji Driver tool
+  open: 2.0's page R removes that tool's driver, 2.0.1's does not. The release differs from REV A only in the version
+  text (same length). Workshop 3.0 build = PC cross-compiler build, byte for byte.
+
 ## 2.0 -- 3 December 2026 -- RELEASE
 - 2.0 REV B as tested on the Lisa 2/10 (3 Dec): only the version text changed (padded to the same length, so the
   program is byte for byte the tested one apart from those letters). The About box names the ROM page and the helper.

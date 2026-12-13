@@ -5,7 +5,8 @@ tells a tool about the Lisa it runs on. The machine and its memory, each disk by
 hard disk, floppy, a slot card's port), what is on each disk, the devices and slot cards, parameter memory and the
 hardware settings, the ROMs themselves (boot ROM, I/O board ROM, each slot card's ROM, matched to the public dumps),
 and what an ESPFuji ESProFile reports about itself and its Wi-Fi. Version 2.0 adds the ROM page, saving and comparing
-configurations, a scroll bar and the serial number.
+configurations, a scroll bar and the serial number. Version 2.0.1 gives the ROM page's helper its own driver id, so it
+no longer disturbs another tool's driver.
 
 **As debuted and seen on David Greelish's ClassicComputingMedia channel**, where Lisa TattleTale was first
 announced (YouTube, 25 November 2026): [watch the interview](https://youtu.be/CVZXU_ZMdVE); TattleTale
@@ -161,7 +162,8 @@ TTL-ROMBIN.TEXT holds the helper driver's bytes, made from its source in `helper
 compile the phrase file) and `R <TTL/INSTALL`.
 
 Tested on a Lisa 2/10 with two ESProFiles and an Apple Parallel 2-Port card (1.0: 18 Nov 2026; 2.0: 3 Dec 2026, page
-R read boot ROM H and the card's ROM 1.00, both the same as the public dumps), and in LisaEm. The Workshop 3.0 build
-of 2.0 is byte-identical to the PC cross-compiler build.
+R read boot ROM H and the card's ROM 1.00, both the same as the public dumps; 2.0.1: 10 Dec 2026 as test build REV A,
+the same readings plus I/O ROM ID $88), and in LisaEm. The Workshop 3.0 builds of 2.0 and 2.0.1 are byte-identical
+to the PC cross-compiler builds.
 
 MIT licence. Tim O'Connor (bmwcyclist / GyroPilot), 2026.

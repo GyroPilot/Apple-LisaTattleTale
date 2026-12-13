@@ -58,7 +58,7 @@ uses (*$U UnitStd.obj *)   UnitStd,
      (*$U FilerComm.obj *) FilerComm;
 
 const
-   ttlVersion = 'Lisa TattleTale 2.0      ';  { 2.0: padded to the length of '... 2.0 REV B', so the program is the tested one }
+   ttlVersion = 'Lisa TattleTale 2.0.1      ';  { 2.0: padded to the length of '... 2.0 REV B', so the program is the tested one }
 
    winW = 700;                { the window (REV D: full width; was 600) }
    winH = 300;
